@@ -15,6 +15,7 @@
 //
 static void adc() {
     penaltyop = 1;
+    penaltym = 1;
     if (regs.status & FLAG_DECIMAL) {
         uint16_t tmp, tmp2;
         uint32_t tmpov;
@@ -94,6 +95,7 @@ static void adc() {
 
 static void and() {
     penaltyop = 1;
+    penaltym = 1;
     value = getvalue(memory_16bit());
     result = acc_for_mode() & value;
 
@@ -104,6 +106,7 @@ static void and() {
 }
 
 static void asl() {
+    if (addrtable[opcode] != acc) penaltym = 2;
     value = getvalue(memory_16bit());
     result = value << 1;
 
@@ -137,6 +140,7 @@ static void beq() {
 }
 
 static void bit() {
+    penaltym = 1;
     value = getvalue(memory_16bit());
     result = acc_for_mode() & value;
 
@@ -197,6 +201,7 @@ static void clv() {
 
 static void cmp() {
     penaltyop = 1;
+    penaltym = 1;
     value = getvalue(memory_16bit());
 
     if (memory_16bit()) {
@@ -224,6 +229,7 @@ static void cop() {
 }
 
 static void cpx() {
+    penaltyx = 1;
     value = getvalue(index_16bit());
 
     if (index_16bit()) {
@@ -243,6 +249,7 @@ static void cpx() {
 }
 
 static void cpy() {
+    penaltyx = 1;
     value = getvalue(index_16bit());
 
     if (index_16bit()) {
@@ -262,6 +269,7 @@ static void cpy() {
 }
 
 static void dec() {
+    if (addrtable[opcode] != acc) penaltym = 2;
     value = getvalue(memory_16bit());
     result = value - 1;
 
@@ -297,6 +305,7 @@ static void dey() {
 
 static void eor() {
     penaltyop = 1;
+    penaltym = 1;
     value = getvalue(memory_16bit());
     result = acc_for_mode() ^ value;
 
@@ -307,6 +316,7 @@ static void eor() {
 }
 
 static void inc() {
+    if (addrtable[opcode] != acc) penaltym = 2;
     value = getvalue(memory_16bit());
     result = value + 1;
 
@@ -409,6 +419,7 @@ static void ldy() {
 }
 
 static void lsr() {
+    if (addrtable[opcode] != acc) penaltym = 2;
     value = getvalue(memory_16bit());
     result = value >> 1;
 
@@ -434,6 +445,7 @@ static void nop() {
 }
 
 static void ora() {
+    penaltym = 1;
     penaltyop = 1;
     value = getvalue(memory_16bit());
     result = acc_for_mode() | value;
@@ -457,6 +469,7 @@ static void per() {
 }
 
 static void pha() {
+    penaltym = 1;
     if (memory_16bit()) {
         push16(regs.c);
     } else {
@@ -481,6 +494,7 @@ static void php() {
 }
 
 static void pla() {
+    penaltym = 1;
     if (memory_16bit()) {
         regs.c = pull16();
         zerocalc(regs.c, 1);
@@ -522,6 +536,7 @@ static void rep() {
 }
 
 static void rol() {
+    if (addrtable[opcode] != acc) penaltym = 2;
     value = getvalue(memory_16bit());
     result = (value << 1) | (regs.status & FLAG_CARRY);
 
@@ -533,6 +548,7 @@ static void rol() {
 }
 
 static void ror() {
+    if (addrtable[opcode] != acc) penaltym = 2;
     value = getvalue(memory_16bit());
     result = (value >> 1) | ((regs.status & FLAG_CARRY) << (memory_16bit() ? 15 : 7));
 
@@ -573,6 +589,7 @@ static void rts() {
 
 static void sbc() {
     penaltyop = 1;
+    penaltym = 1;
 
     if (regs.status & FLAG_DECIMAL) {
         uint16_t tmp, tmp2;
@@ -688,14 +705,17 @@ static void sep() {
 }
 
 static void sta() {
+    penaltym = 1;
     putvalue(acc_for_mode(), memory_16bit());
 }
 
 static void stx() {
+    penaltyx = 1;
     putvalue(index_16bit() ? regs.x : regs.xl, index_16bit());
 }
 
 static void sty() {
+    penaltyx = 1;
     putvalue(index_16bit() ? regs.y : regs.yl, index_16bit());
 }
 
