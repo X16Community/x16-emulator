@@ -106,7 +106,7 @@ static void absx() { //absolute,X
     startpage = ea & 0xFF00;
     ea = mask_long_addr(ea + regs.x);
 
-    if (startpage != (ea & 0xFF00)) { //one cycle penlty for page-crossing on some opcodes
+    if (index_16bit() || startpage != (ea & 0xFF00)) { //one cycle penlty for page-crossing or 16-bit index on some opcodes
         penaltyaddr = 1;
     }
 
@@ -114,14 +114,8 @@ static void absx() { //absolute,X
 }
 
 static void abslx() { // absolute long, X
-    uint16_t startpage;
     ea = (uint32_t)read6502(regs.pc, regs.k) | ((uint32_t)read6502(regs.pc+1, regs.k) << 8) | ((uint32_t)read6502(regs.pc+2, regs.k) << 16);
-    startpage = ea & 0xFF00;
     ea = mask_long_addr(ea + regs.x);
-
-    if (startpage != (ea & 0xFF00)) { //one cycle penlty for page-crossing on some opcodes
-        penaltyaddr = 1;
-    }
 
     regs.pc += 3;
 }
@@ -132,7 +126,7 @@ static void absy() { //absolute,Y
     startpage = ea & 0xFF00;
     ea = mask_long_addr(ea + regs.y);
 
-    if (startpage != (ea & 0xFF00)) { //one cycle penlty for page-crossing on some opcodes
+    if (index_16bit() || startpage != (ea & 0xFF00)) { //one cycle penlty for page-crossing or 16-bit index on some opcodes
         penaltyaddr = 1;
     }
 
@@ -194,7 +188,7 @@ static void indy() { // (indirect),Y
         penaltyd = 1;
     }
 
-    if (startpage != (ea & 0xFF00)) { //one cycle penlty for page-crossing on some opcodes
+    if (index_16bit() || startpage != (ea & 0xFF00)) { //one cycle penlty for page-crossing or 16-bit index on some opcodes
         penaltyaddr = 1;
     }
 }
@@ -226,15 +220,10 @@ static void sr() { // absolute,S
 }
 
 static void sridy() { // (indirect,S),Y
-    uint16_t eahelp, startpage;
+    uint16_t eahelp;
     eahelp = regs.sp + (uint16_t)read6502(regs.pc++, regs.k);
     ea = (uint16_t)read6502(eahelp, 0) | ((uint16_t)read6502(eahelp + 1, 0) << 8);
-    startpage = ea & 0xFF00;
     ea += (uint16_t)regs.y;
-
-    if (startpage != (ea & 0xFF00)) { //one cycle penlty for page-crossing on some opcodes
-        penaltyaddr = 1;
-    }
 }
 
 static void bmv() { // block move
