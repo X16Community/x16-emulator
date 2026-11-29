@@ -43,7 +43,7 @@ jobs:
           install: make git mingw-w64-x86_64-toolchain mingw-w64-x86_64-SDL2 mingw-w64-x86_64-fluidsynth mingw-w64-x86_64-cmake mingw-w64-x86_64-glib2
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.9'
+          python-version: '3.14'
       - name: Fetch ROM
         uses: ./.github/actions/fetch-rom
         with:
@@ -115,7 +115,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.9'
+          python-version: '3.14'
       - name: Install Dependencies
         run: |
           sudo cp /etc/apt/sources.list /etc/apt/sources.list~
@@ -169,7 +169,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.9'
+          python-version: '3.14'
       - name: Install Dependencies
         run: |
           sudo apt-get update --fix-missing
@@ -228,7 +228,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.9'
+          python-version: '3.14'
       - name: Install Dependencies
         run: |
           sudo apt-get update 
@@ -291,7 +291,7 @@ jobs:
           brew install make sdl2 fluid-synth # cmake is likely here or pulled in
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.9'
+          python-version: '3.14'
       - name: Fetch ROM
         uses: ./.github/actions/fetch-rom
         with:
@@ -340,7 +340,7 @@ jobs:
           brew install make sdl2 fluid-synth
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.14'
       - name: Fetch ROM
         uses: ./.github/actions/fetch-rom
         with:
