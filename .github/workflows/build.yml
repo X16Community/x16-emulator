@@ -40,7 +40,7 @@ jobs:
         with:
           msystem: MINGW64
           update: true
-          install: make git mingw-w64-x86_64-toolchain mingw-w64-x86_64-libelf mingw-w64-x86_64-SDL2 mingw-w64-x86_64-fluidsynth mingw-w64-x86_64-cmake mingw-w64-x86_64-glib2
+          install: make git mingw-w64-x86_64-toolchain mingw-w64-x86_64-SDL2 mingw-w64-x86_64-fluidsynth mingw-w64-x86_64-cmake mingw-w64-x86_64-glib2
       - uses: actions/setup-python@v5
         with:
           python-version: '3.9'
@@ -107,86 +107,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: x16emu_win64
-          path: emu_binaries/*
-  build-win-i686:
-    needs: [README]
-    runs-on: windows-2022
-    defaults:
-      run:
-        shell: msys2 {0}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: msys2/setup-msys2@v2
-        with:
-          msystem: MINGW32
-          update: true
-          install: make git mingw-w64-i686-toolchain mingw-w64-i686-libelf mingw-w64-i686-SDL2 mingw-w64-i686-fluidsynth mingw-w64-i686-cmake
-          path-type: inherit
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.9'
-      - name: Fetch ROM
-        uses: ./.github/actions/fetch-rom
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Copy ROM symbols
-        run: |
-          cp latest_rom/*.h src/.
-      - name: Build Emulator
-        run: |
-          git reset --hard
-          git diff
-          mkdir build
-          cd build
-          cmake .. -DENABLE_FLUIDSYNTH=ON -DENABLE_TRACE=ON
-          cmake --build .
-      - name: Package Emulator
-        run: |
-          mkdir emu_binaries
-          cp $(which SDL2.dll) emu_binaries/.
-          cp $(which zlib1.dll) emu_binaries/.
-          cp $(which libwinpthread-1.dll) emu_binaries/.
-          cp $(which libfluidsynth-3.dll) emu_binaries/.
-          cp $(which libgcc_s_seh-1.dll) emu_binaries/.
-          cp $(which libglib-2.0-0.dll) emu_binaries/.
-          cp $(which libgmodule-2.0-0.dll) emu_binaries/.
-          cp $(which libportaudio.dll) emu_binaries/.
-          cp $(which libintl-8.dll) emu_binaries/.
-          cp $(which libstdc++-6.dll) emu_binaries/.
-          cp $(which libgomp-1.dll) emu_binaries/.
-          cp $(which libreadline8.dll) emu_binaries/.
-          cp $(which libsndfile-1.dll) emu_binaries/.
-          cp $(which libpcre2-8-0.dll) emu_binaries/.
-          cp $(which libiconv-2.dll) emu_binaries/.
-          cp $(which libtermcap-0.dll) emu_binaries/.
-          cp $(which libFLAC.dll) emu_binaries/.
-          cp $(which libmp3lame-0.dll) emu_binaries/.
-          cp $(which libmpg123-0.dll) emu_binaries/.
-          cp $(which libogg-0.dll) emu_binaries/.
-          cp $(which libopus-0.dll) emu_binaries/.
-          cp $(which libvorbis-0.dll) emu_binaries/.
-          cp $(which libvorbisenc-2.dll) emu_binaries/.
-          cp sdcard.img.zip emu_binaries/.
-          cp build/x16emu.exe emu_binaries/.
-          cp build/makecart.exe emu_binaries/.
-          file emu_binaries/*
-      - name: Copy ROM
-        run: |
-          cp latest_rom/rom.bin emu_binaries/.
-          cp latest_rom/*.sym emu_binaries/.
-      - uses: actions/download-artifact@v4
-        with:
-          name: readme-pdf
-          path: emu_binaries
-      - name: Fetch x16-docs PDFs
-        # The artifact expires, and x16-docs releases have no PDFs.
-        continue-on-error: true
-        run: gh run download -R X16Community/x16-docs -n x16-docs-pdf --dir emu_binaries
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: x16emu_win32
           path: emu_binaries/*
   build-linux-x86_64:
     needs: [README]
