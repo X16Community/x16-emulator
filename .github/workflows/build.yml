@@ -44,20 +44,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.9'
-      - name: Fetch latest ROM
-        if: startsWith(github.ref, 'refs/tags/r') != true
-        run: |
-          gh run download -R X16Community/x16-rom -n "ROM Image" --dir latest_rom
-        shell: cmd
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Fetch latest release ROM
-        if: startsWith(github.ref, 'refs/tags/r')
-        run: |
-          gh run download -R X16Community/x16-rom -n "Release ROM Image" --dir latest_rom
-        shell: cmd
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fetch ROM
+        uses: ./.github/actions/fetch-rom
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy ROM symbols
         run: |
           cp latest_rom/*.h src/.
@@ -133,20 +123,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.9'
-      - name: Fetch latest ROM
-        if: startsWith(github.ref, 'refs/tags/r') != true
-        run: |
-          gh run download -R X16Community/x16-rom -n "ROM Image" --dir latest_rom
-        shell: cmd
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Fetch latest release ROM
-        if: startsWith(github.ref, 'refs/tags/r')
-        run: |
-          gh run download -R X16Community/x16-rom -n "Release ROM Image" --dir latest_rom
-        shell: cmd
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fetch ROM
+        uses: ./.github/actions/fetch-rom
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy ROM symbols
         run: |
           cp latest_rom/*.h src/.
@@ -218,18 +198,10 @@ jobs:
           sudo sed -Ei 's/^# deb-src /deb-src /' /etc/apt/sources.list
           sudo apt-get update
           sudo apt-get install -y build-essential make libsdl2-dev libfluidsynth-dev cmake
-      - name: Fetch latest ROM
-        if: startsWith(github.ref, 'refs/tags/r') != true
-        run: |
-          gh run download -R X16Community/x16-rom -n "ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Fetch latest release ROM
-        if: startsWith(github.ref, 'refs/tags/r')
-        run: |
-          gh run download -R X16Community/x16-rom -n "Release ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fetch ROM
+        uses: ./.github/actions/fetch-rom
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy ROM symbols
         run: |
           cp latest_rom/*.h src/.
@@ -276,18 +248,10 @@ jobs:
         run: |
           sudo apt-get update --fix-missing
           sudo apt-get install -y build-essential make qemu-user-static
-      - name: Fetch latest ROM
-        if: startsWith(github.ref, 'refs/tags/r') != true
-        run: |
-          gh run download -R X16Community/x16-rom -n "ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Fetch latest release ROM
-        if: startsWith(github.ref, 'refs/tags/r')
-        run: |
-          gh run download -R X16Community/x16-rom -n "Release ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fetch ROM
+        uses: ./.github/actions/fetch-rom
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy ROM symbols
         run: |
           cp latest_rom/*.h src/.
@@ -341,18 +305,10 @@ jobs:
         run: |
           sudo apt-get update 
           sudo apt-get install -y build-essential make qemu-user-static
-      - name: Fetch latest ROM
-        if: startsWith(github.ref, 'refs/tags/r') != true
-        run: |
-          gh run download -R X16Community/x16-rom -n "ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Fetch latest release ROM
-        if: startsWith(github.ref, 'refs/tags/r')
-        run: |
-          gh run download -R X16Community/x16-rom -n "Release ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fetch ROM
+        uses: ./.github/actions/fetch-rom
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy ROM symbols
         run: |
           cp latest_rom/*.h src/.
@@ -406,18 +362,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.9'
-      - name: Fetch latest ROM
-        if: startsWith(github.ref, 'refs/tags/r') != true
-        run: |
-          gh run download -R X16Community/x16-rom -n "ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Fetch latest release ROM
-        if: startsWith(github.ref, 'refs/tags/r')
-        run: |
-          gh run download -R X16Community/x16-rom -n "Release ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fetch ROM
+        uses: ./.github/actions/fetch-rom
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy ROM symbols
         run: |
           cp latest_rom/*.h src/.
@@ -461,18 +409,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.10'
-      - name: Fetch latest ROM
-        if: startsWith(github.ref, 'refs/tags/r') != true
-        run: |
-          gh run download -R X16Community/x16-rom -n "ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Fetch latest release ROM
-        if: startsWith(github.ref, 'refs/tags/r')
-        run: |
-          gh run download -R X16Community/x16-rom -n "Release ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fetch ROM
+        uses: ./.github/actions/fetch-rom
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy ROM symbols
         run: |
           cp latest_rom/*.h src/.
@@ -515,18 +455,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
-      - name: Fetch latest ROM
-        if: startsWith(github.ref, 'refs/tags/r') != true
-        run: |
-          gh run download -R X16Community/x16-rom -n "ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Fetch latest release ROM
-        if: startsWith(github.ref, 'refs/tags/r')
-        run: |
-          gh run download -R X16Community/x16-rom -n "Release ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fetch ROM
+        uses: ./.github/actions/fetch-rom
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy ROM symbols
         run: |
           cp latest_rom/*.h src/.
