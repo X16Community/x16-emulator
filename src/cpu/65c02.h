@@ -42,6 +42,7 @@ static void ainx() { 		// absolute indexed branch
 // *******************************************************************************************
 
 static void stz() {
+    penaltym = 1;
     putvalue(0, memory_16bit());
 }
 
@@ -120,6 +121,7 @@ static void ply() {
 // *******************************************************************************************
 
 static void tsb() {
+    penaltym = 2;
     value = getvalue(memory_16bit()); 							// Read memory
     result = acc_for_mode() & value;                // calculate A & memory
     zerocalc(result, memory_16bit()); 								// Set Z flag from this.
@@ -128,6 +130,7 @@ static void tsb() {
 }
 
 static void trb() {
+    penaltym = 2;
     value = getvalue(memory_16bit()); 							// Read memory
     result = acc_for_mode() & value;  			// calculate A & memory
     zerocalc(result, memory_16bit()); 								// Set Z flag from this.
