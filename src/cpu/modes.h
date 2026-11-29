@@ -106,7 +106,7 @@ static void absx() { //absolute,X
     startpage = ea & 0xFF00;
     ea = mask_long_addr(ea + regs.x);
 
-    if (startpage != (ea & 0xFF00)) { //one cycle penlty for page-crossing on some opcodes
+    if (index_16bit() || startpage != (ea & 0xFF00)) { //one cycle penlty for page-crossing or 16-bit index on some opcodes
         penaltyaddr = 1;
     }
 
@@ -132,7 +132,7 @@ static void absy() { //absolute,Y
     startpage = ea & 0xFF00;
     ea = mask_long_addr(ea + regs.y);
 
-    if (startpage != (ea & 0xFF00)) { //one cycle penlty for page-crossing on some opcodes
+    if (index_16bit() || startpage != (ea & 0xFF00)) { //one cycle penlty for page-crossing or 16-bit index on some opcodes
         penaltyaddr = 1;
     }
 
@@ -194,7 +194,7 @@ static void indy() { // (indirect),Y
         penaltyd = 1;
     }
 
-    if (startpage != (ea & 0xFF00)) { //one cycle penlty for page-crossing on some opcodes
+    if (index_16bit() || startpage != (ea & 0xFF00)) { //one cycle penlty for page-crossing or 16-bit index on some opcodes
         penaltyaddr = 1;
     }
 }
