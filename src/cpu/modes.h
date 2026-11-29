@@ -114,9 +114,7 @@ static void absx() { //absolute,X
 }
 
 static void abslx() { // absolute long, X
-    uint16_t startpage;
     ea = (uint32_t)read6502(regs.pc, regs.k) | ((uint32_t)read6502(regs.pc+1, regs.k) << 8) | ((uint32_t)read6502(regs.pc+2, regs.k) << 16);
-    startpage = ea & 0xFF00;
     ea = mask_long_addr(ea + regs.x);
 
     regs.pc += 3;
@@ -222,10 +220,9 @@ static void sr() { // absolute,S
 }
 
 static void sridy() { // (indirect,S),Y
-    uint16_t eahelp, startpage;
+    uint16_t eahelp;
     eahelp = regs.sp + (uint16_t)read6502(regs.pc++, regs.k);
     ea = (uint16_t)read6502(eahelp, 0) | ((uint16_t)read6502(eahelp + 1, 0) << 8);
-    startpage = ea & 0xFF00;
     ea += (uint16_t)regs.y;
 }
 
