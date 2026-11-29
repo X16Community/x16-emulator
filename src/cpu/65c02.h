@@ -65,7 +65,7 @@ static void bra() {
 // *******************************************************************************************
 
 static void phx() {
-    penaltym = 1;
+    penaltyx = 1;
 
     if (index_16bit()) {
         push16(regs.x);
@@ -75,7 +75,7 @@ static void phx() {
 }
 
 static void plx() {
-    penaltym = 1;
+    penaltyx = 1;
 
     if (index_16bit()) {
         regs.x = pull16();
@@ -90,7 +90,7 @@ static void plx() {
 }
 
 static void phy() {
-    penaltym = 1;
+    penaltyx = 1;
 
     if (index_16bit()) {
         push16(regs.y);
@@ -100,7 +100,7 @@ static void phy() {
 }
 
 static void ply() {
-    penaltym = 1;
+    penaltyx = 1;
 
     if (index_16bit()) {
         regs.y = pull16();
