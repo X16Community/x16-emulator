@@ -119,10 +119,6 @@ static void abslx() { // absolute long, X
     startpage = ea & 0xFF00;
     ea = mask_long_addr(ea + regs.x);
 
-    if (startpage != (ea & 0xFF00)) { //one cycle penlty for page-crossing on some opcodes
-        penaltyaddr = 1;
-    }
-
     regs.pc += 3;
 }
 
@@ -231,10 +227,6 @@ static void sridy() { // (indirect,S),Y
     ea = (uint16_t)read6502(eahelp, 0) | ((uint16_t)read6502(eahelp + 1, 0) << 8);
     startpage = ea & 0xFF00;
     ea += (uint16_t)regs.y;
-
-    if (startpage != (ea & 0xFF00)) { //one cycle penlty for page-crossing on some opcodes
-        penaltyaddr = 1;
-    }
 }
 
 static void bmv() { // block move
