@@ -64,7 +64,20 @@ Steps for compiling WebAssembly/HTML5 can be found [here][webassembly].
 
 ### Windows Build
 
-Currently macOS/Linux/MSYS2 is needed to build for Windows. Install mingw-w64 toolchain and mingw32 version of SDL.
+#### MSVC
+
+Install Visual Studio with the C++ workload and its vcpkg component. In a Developer PowerShell for Visual Studio, type:
+```
+cmake -B build -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_OVERLAY_TRIPLETS=$PWD/vcpkg-triplets" -DVCPKG_TARGET_TRIPLET=x64-windows-x16emu -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DENABLE_FLUIDSYNTH=OFF -DENABLE_TRACE=OFF
+cmake --build build --config Release
+```
+The output will be `build\Release\x16emu.exe`, which needs no DLLs. Remember you will also need a `rom.bin` as described above. For 32-bit Windows, use `-A Win32` and the `x86-windows-x16emu` triplet. For ARM64, use `-A ARM64` and `arm64-windows-x16emu`.
+
+For MIDI support, use `-DENABLE_FLUIDSYNTH=ON -DVCPKG_MANIFEST_FEATURES=midi`, and copy `libfluidsynth-3.dll` from `build\vcpkg_installed\x64-windows-x16emu\bin` next to `x16emu.exe`. Trace support is not available, because the ROM listing has a string that is too long for MSVC.
+
+#### MinGW
+
+Install mingw-w64 toolchain and mingw32 version of SDL on macOS, Linux or MSYS2.
 Type the following command to build the source:
 ```
 CROSS_COMPILE_WINDOWS=1 MINGW32=/usr/x86_64-w64-mingw32 WIN_SDL2=/usr/x86_64-w64-mingw32 make
