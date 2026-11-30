@@ -13,6 +13,7 @@
 #include <string.h>
 #include "sdcard.h"
 #include "files.h"
+#include "compat.h"
 
 //#define VERBOSE 1
 

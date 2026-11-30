@@ -25,6 +25,7 @@
 
 #include <stdbool.h>
 #include <limits.h>
+#include "compat.h"
 #include <stdint.h>
 #include <time.h>
 

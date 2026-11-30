@@ -176,7 +176,10 @@ static uint16_t getvalue(bool use16Bit) {
     return read6502(ea, bank_byte(ea));
 }
 
-__attribute__((unused)) static uint16_t getvalue16() {
+#ifndef _MSC_VER
+__attribute__((unused))
+#endif
+static uint16_t getvalue16() {
     return((uint16_t)read6502(ea, bank_byte(ea)) | ((uint16_t)read6502(ea+1, wrappedBankByte(ea)) << 8));
 }
 
