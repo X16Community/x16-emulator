@@ -40,24 +40,14 @@ jobs:
         with:
           msystem: MINGW64
           update: true
-          install: make git mingw-w64-x86_64-toolchain mingw-w64-x86_64-libelf mingw-w64-x86_64-SDL2 mingw-w64-x86_64-fluidsynth mingw-w64-x86_64-cmake mingw-w64-x86_64-glib2
+          install: make git mingw-w64-x86_64-toolchain mingw-w64-x86_64-SDL2 mingw-w64-x86_64-fluidsynth mingw-w64-x86_64-cmake mingw-w64-x86_64-glib2
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.9'
-      - name: Fetch latest ROM
-        if: startsWith(github.ref, 'refs/tags/r') != true
-        run: |
-          gh run download -R X16Community/x16-rom -n "ROM Image" --dir latest_rom
-        shell: cmd
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Fetch latest release ROM
-        if: startsWith(github.ref, 'refs/tags/r')
-        run: |
-          gh run download -R X16Community/x16-rom -n "Release ROM Image" --dir latest_rom
-        shell: cmd
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          python-version: '3.14'
+      - name: Fetch ROM
+        uses: ./.github/actions/fetch-rom
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy ROM symbols
         run: |
           cp latest_rom/*.h src/.
@@ -108,6 +98,8 @@ jobs:
           name: readme-pdf
           path: emu_binaries
       - name: Fetch x16-docs PDFs
+        # The artifact expires, and x16-docs releases have no PDFs.
+        continue-on-error: true
         run: gh run download -R X16Community/x16-docs -n x16-docs-pdf --dir emu_binaries
         shell: cmd
         env:
@@ -116,93 +108,83 @@ jobs:
         with:
           name: x16emu_win64
           path: emu_binaries/*
-  build-win-i686:
+  build-win-msvc:
+    name: build-win-msvc (${{ matrix.arch }}${{ matrix.midi == 'ON' && '-midi' || '' }})
     needs: [README]
-    runs-on: windows-2022
-    defaults:
-      run:
-        shell: msys2 {0}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, i686, arm64]
+        midi: ['OFF', 'ON']
+        # Pull requests build without MIDI only.
+        exclude:
+          - midi: ${{ github.event_name == 'pull_request' && 'ON' || 'none' }}
+        include:
+          - { arch: x86_64, runner: windows-latest, platform: x64,   triplet: x64-windows-x16emu,   package: x16emu_win64-msvc }
+          - { arch: i686,   runner: windows-latest, platform: Win32, triplet: x86-windows-x16emu,   package: x16emu_win32-msvc }
+          - { arch: arm64,  runner: windows-11-arm, platform: ARM64, triplet: arm64-windows-x16emu, package: x16emu_win-arm64-msvc }
     steps:
       - uses: actions/checkout@v4
-      - uses: msys2/setup-msys2@v2
-        with:
-          msystem: MINGW32
-          update: true
-          install: make git mingw-w64-i686-toolchain mingw-w64-i686-libelf mingw-w64-i686-SDL2 mingw-w64-i686-fluidsynth mingw-w64-i686-cmake
-          path-type: inherit
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.9'
-      - name: Fetch latest ROM
-        if: startsWith(github.ref, 'refs/tags/r') != true
+          python-version: '3.14'
+      - name: Fetch ROM
+        uses: ./.github/actions/fetch-rom
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: ./.github/actions/msvc-cmake
+      - name: Set up the vcpkg binary cache
+        # A new runner image can change the package hashes.
+        id: vcpkg-cache
         run: |
-          gh run download -R X16Community/x16-rom -n "ROM Image" --dir latest_rom
-        shell: cmd
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Fetch latest release ROM
-        if: startsWith(github.ref, 'refs/tags/r')
-        run: |
-          gh run download -R X16Community/x16-rom -n "Release ROM Image" --dir latest_rom
-        shell: cmd
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Copy ROM symbols
-        run: |
-          cp latest_rom/*.h src/.
+          $dir = Join-Path $env:RUNNER_TEMP 'vcpkg-cache'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Add-Content $env:GITHUB_ENV "VCPKG_BINARY_SOURCES=clear;files,$dir,readwrite"
+          Add-Content $env:GITHUB_OUTPUT "dir=$dir"
+          Add-Content $env:GITHUB_OUTPUT "image=$env:ImageOS-$env:ImageVersion"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ steps.vcpkg-cache.outputs.dir }}
+          key: vcpkg-${{ matrix.triplet }}-midi-${{ matrix.midi }}-${{ steps.vcpkg-cache.outputs.image }}-${{ hashFiles('vcpkg.json', 'vcpkg-triplets/**') }}
+          restore-keys: |
+            vcpkg-${{ matrix.triplet }}-midi-${{ matrix.midi }}-
       - name: Build Emulator
+        # Trace is off: rom_lst.h has a string literal over MSVC's 16380 bytes
+        # (C2026).
         run: |
-          git reset --hard
-          git diff
-          mkdir build
-          cd build
-          cmake .. -DENABLE_FLUIDSYNTH=ON -DENABLE_TRACE=ON
-          cmake --build .
+          cmake -B build -A ${{ matrix.platform }} `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE/vcpkg-triplets" `
+            -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} `
+            -DVCPKG_MANIFEST_FEATURES=${{ matrix.midi == 'ON' && 'midi' || '' }} `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DENABLE_FLUIDSYNTH=${{ matrix.midi }} `
+            -DENABLE_TRACE=OFF
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release
       - name: Package Emulator
         run: |
           mkdir emu_binaries
-          cp $(which SDL2.dll) emu_binaries/.
-          cp $(which zlib1.dll) emu_binaries/.
-          cp $(which libwinpthread-1.dll) emu_binaries/.
-          cp $(which libfluidsynth-3.dll) emu_binaries/.
-          cp $(which libgcc_s_seh-1.dll) emu_binaries/.
-          cp $(which libglib-2.0-0.dll) emu_binaries/.
-          cp $(which libgmodule-2.0-0.dll) emu_binaries/.
-          cp $(which libportaudio.dll) emu_binaries/.
-          cp $(which libintl-8.dll) emu_binaries/.
-          cp $(which libstdc++-6.dll) emu_binaries/.
-          cp $(which libgomp-1.dll) emu_binaries/.
-          cp $(which libreadline8.dll) emu_binaries/.
-          cp $(which libsndfile-1.dll) emu_binaries/.
-          cp $(which libpcre2-8-0.dll) emu_binaries/.
-          cp $(which libiconv-2.dll) emu_binaries/.
-          cp $(which libtermcap-0.dll) emu_binaries/.
-          cp $(which libFLAC.dll) emu_binaries/.
-          cp $(which libmp3lame-0.dll) emu_binaries/.
-          cp $(which libmpg123-0.dll) emu_binaries/.
-          cp $(which libogg-0.dll) emu_binaries/.
-          cp $(which libopus-0.dll) emu_binaries/.
-          cp $(which libvorbis-0.dll) emu_binaries/.
-          cp $(which libvorbisenc-2.dll) emu_binaries/.
-          cp sdcard.img.zip emu_binaries/.
-          cp build/x16emu.exe emu_binaries/.
-          cp build/makecart.exe emu_binaries/.
-          file emu_binaries/*
-      - name: Copy ROM
-        run: |
-          cp latest_rom/rom.bin emu_binaries/.
-          cp latest_rom/*.sym emu_binaries/.
+          cp build/Release/x16emu.exe, build/Release/makecart.exe emu_binaries
+          cp sdcard.img.zip, THIRD-PARTY-NOTICES.txt, LICENSE emu_binaries
+          cp latest_rom/rom.bin, latest_rom/*.sym emu_binaries
+      - name: Package FluidSynth
+        if: matrix.midi == 'ON'
+        run: cp build/vcpkg_installed/${{ matrix.triplet }}/bin/libfluidsynth-3.dll emu_binaries
       - uses: actions/download-artifact@v4
         with:
           name: readme-pdf
           path: emu_binaries
       - name: Fetch x16-docs PDFs
+        # The artifact expires, and x16-docs releases have no PDFs.
+        continue-on-error: true
         run: gh run download -R X16Community/x16-docs -n x16-docs-pdf --dir emu_binaries
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/upload-artifact@v4
         with:
-          name: x16emu_win32
+          name: ${{ matrix.package }}${{ matrix.midi == 'ON' && '-midi' || '' }}
           path: emu_binaries/*
   build-linux-x86_64:
     needs: [README]
@@ -211,25 +193,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.9'
+          python-version: '3.14'
       - name: Install Dependencies
         run: |
           sudo cp /etc/apt/sources.list /etc/apt/sources.list~
           sudo sed -Ei 's/^# deb-src /deb-src /' /etc/apt/sources.list
           sudo apt-get update
           sudo apt-get install -y build-essential make libsdl2-dev libfluidsynth-dev cmake
-      - name: Fetch latest ROM
-        if: startsWith(github.ref, 'refs/tags/r') != true
-        run: |
-          gh run download -R X16Community/x16-rom -n "ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Fetch latest release ROM
-        if: startsWith(github.ref, 'refs/tags/r')
-        run: |
-          gh run download -R X16Community/x16-rom -n "Release ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fetch ROM
+        uses: ./.github/actions/fetch-rom
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy ROM symbols
         run: |
           cp latest_rom/*.h src/.
@@ -257,6 +231,8 @@ jobs:
           name: readme-pdf
           path: emu_binaries
       - name: Fetch x16-docs PDFs
+        # The artifact expires, and x16-docs releases have no PDFs.
+        continue-on-error: true
         run: gh run download -R X16Community/x16-docs -n x16-docs-pdf --dir emu_binaries
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -271,23 +247,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.9'
+          python-version: '3.14'
       - name: Install Dependencies
         run: |
           sudo apt-get update --fix-missing
           sudo apt-get install -y build-essential make qemu-user-static
-      - name: Fetch latest ROM
-        if: startsWith(github.ref, 'refs/tags/r') != true
-        run: |
-          gh run download -R X16Community/x16-rom -n "ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Fetch latest release ROM
-        if: startsWith(github.ref, 'refs/tags/r')
-        run: |
-          gh run download -R X16Community/x16-rom -n "Release ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fetch ROM
+        uses: ./.github/actions/fetch-rom
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy ROM symbols
         run: |
           cp latest_rom/*.h src/.
@@ -322,6 +290,8 @@ jobs:
           name: readme-pdf
           path: emu_binaries
       - name: Fetch x16-docs PDFs
+        # The artifact expires, and x16-docs releases have no PDFs.
+        continue-on-error: true
         run: gh run download -R X16Community/x16-docs -n x16-docs-pdf --dir emu_binaries
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -336,23 +306,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.9'
+          python-version: '3.14'
       - name: Install Dependencies
         run: |
           sudo apt-get update 
           sudo apt-get install -y build-essential make qemu-user-static
-      - name: Fetch latest ROM
-        if: startsWith(github.ref, 'refs/tags/r') != true
-        run: |
-          gh run download -R X16Community/x16-rom -n "ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Fetch latest release ROM
-        if: startsWith(github.ref, 'refs/tags/r')
-        run: |
-          gh run download -R X16Community/x16-rom -n "Release ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fetch ROM
+        uses: ./.github/actions/fetch-rom
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy ROM symbols
         run: |
           cp latest_rom/*.h src/.
@@ -387,6 +349,8 @@ jobs:
           name: readme-pdf
           path: emu_binaries
       - name: Fetch x16-docs PDFs
+        # The artifact expires, and x16-docs releases have no PDFs.
+        continue-on-error: true
         run: gh run download -R X16Community/x16-docs -n x16-docs-pdf --dir emu_binaries
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -405,19 +369,11 @@ jobs:
           brew install make sdl2 fluid-synth # cmake is likely here or pulled in
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.9'
-      - name: Fetch latest ROM
-        if: startsWith(github.ref, 'refs/tags/r') != true
-        run: |
-          gh run download -R X16Community/x16-rom -n "ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Fetch latest release ROM
-        if: startsWith(github.ref, 'refs/tags/r')
-        run: |
-          gh run download -R X16Community/x16-rom -n "Release ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          python-version: '3.14'
+      - name: Fetch ROM
+        uses: ./.github/actions/fetch-rom
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy ROM symbols
         run: |
           cp latest_rom/*.h src/.
@@ -443,6 +399,8 @@ jobs:
           name: readme-pdf
           path: emu_binaries
       - name: Fetch x16-docs PDFs
+        # The artifact expires, and x16-docs releases have no PDFs.
+        continue-on-error: true
         run: gh run download -R X16Community/x16-docs -n x16-docs-pdf --dir emu_binaries
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -452,7 +410,7 @@ jobs:
           path: emu_binaries/*
   build-macos-arm64:
     needs: [README]
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Install Dependencies
@@ -460,19 +418,11 @@ jobs:
           brew install make sdl2 fluid-synth
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
-      - name: Fetch latest ROM
-        if: startsWith(github.ref, 'refs/tags/r') != true
-        run: |
-          gh run download -R X16Community/x16-rom -n "ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Fetch latest release ROM
-        if: startsWith(github.ref, 'refs/tags/r')
-        run: |
-          gh run download -R X16Community/x16-rom -n "Release ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          python-version: '3.14'
+      - name: Fetch ROM
+        uses: ./.github/actions/fetch-rom
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy ROM symbols
         run: |
           cp latest_rom/*.h src/.
@@ -498,6 +448,8 @@ jobs:
           name: readme-pdf
           path: emu_binaries
       - name: Fetch x16-docs PDFs
+        # The artifact expires, and x16-docs releases have no PDFs.
+        continue-on-error: true
         run: gh run download -R X16Community/x16-docs -n x16-docs-pdf --dir emu_binaries
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -515,18 +467,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
-      - name: Fetch latest ROM
-        if: startsWith(github.ref, 'refs/tags/r') != true
-        run: |
-          gh run download -R X16Community/x16-rom -n "ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Fetch latest release ROM
-        if: startsWith(github.ref, 'refs/tags/r')
-        run: |
-          gh run download -R X16Community/x16-rom -n "Release ROM Image" --dir latest_rom
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fetch ROM
+        uses: ./.github/actions/fetch-rom
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy ROM symbols
         run: |
           cp latest_rom/*.h src/.

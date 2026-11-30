@@ -1,0 +1,38 @@
+name: Fetch ROM
+description: >-
+  Download the ROM from X16Community/x16-rom: the artifact of its latest
+  workflow run, or a release when that artifact has expired.
+
+inputs:
+  token:
+    description: Token used for the cross-repository download.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Fetch the ROM artifact
+      id: artifact
+      continue-on-error: true
+      shell: pwsh
+      run: gh run download -R X16Community/x16-rom -n "$env:ARTIFACT" --dir latest_rom
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        ARTIFACT: ${{ startsWith(github.ref, 'refs/tags/r') && 'Release ROM Image' || 'ROM Image' }}
+    # A release build takes the ROM release with its own tag.
+    - name: Fetch the ROM release with this tag
+      if: steps.artifact.outcome == 'failure' && startsWith(github.ref, 'refs/tags/r')
+      shell: pwsh
+      run: gh release download "$env:GITHUB_REF_NAME" -R X16Community/x16-rom -p "*.zip" -O rom.zip
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+    - name: Fetch the newest ROM release
+      if: steps.artifact.outcome == 'failure' && !startsWith(github.ref, 'refs/tags/r')
+      shell: pwsh
+      run: gh release download -R X16Community/x16-rom -p "*.zip" -O rom.zip
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+    - name: Unpack the ROM release
+      if: steps.artifact.outcome == 'failure'
+      shell: pwsh
+      run: Expand-Archive -Force rom.zip latest_rom

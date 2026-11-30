@@ -17,8 +17,8 @@
 #include <stdio.h>
 #include <stdbool.h>
 #include <sys/stat.h>
-#include <dirent.h>
-#include <unistd.h>
+#include "dirent_win32.h"
+#include "compat.h"
 #include <stdlib.h>
 #include <SDL.h>
 #include <errno.h>
@@ -30,10 +30,12 @@
 #include "utf8_encode.h"
 #include "utf8.h"
 #include "iso_8859_15.h"
-#ifdef __MINGW32__
-#include <direct.h>
+#if defined(__MINGW32__) || defined(_MSC_VER)
 // Windows just has to be different
 #define localtime_r(S,D) !localtime_s(D,S)
+#endif
+#ifdef __MINGW32__
+#include <direct.h>
 #include <io.h>
 #define F_OK 0
 #define access _access
@@ -94,7 +96,7 @@ typedef struct {
 
 channel_t channels[16];
 
-#ifdef __MINGW32__
+#if defined(__MINGW32__) || defined(_MSC_VER)
 // realpath doesn't exist on Windows. This function implements its behavior.
 static char *
 realpath(const char *path, char *resolved_path) {
@@ -1335,7 +1337,7 @@ cmkdir(uint8_t *dir)
 	}
 
 	free(parsed);
-#ifdef __MINGW32__
+#if defined(__MINGW32__) || defined(_MSC_VER)
 	if (_mkdir((char *)resolved))
 #else
 	if (mkdir((char *)resolved,0777))
@@ -2004,7 +2006,7 @@ MACPTR(uint16_t addr, uint16_t *c, uint8_t stream_mode)
 {
 	if (talking) {
 		int ret = 0;
-		int count = *c ?: 256;
+		int count = *c ? *c : 256;
 		uint8_t ram_bank = read6502(0, 0);
 		int i = 0;
 
@@ -2057,7 +2059,7 @@ MCIOUT(uint16_t addr, uint16_t *c, uint8_t stream_mode)
 {
 	if (listening) {
 		int ret = 0;
-		int count = *c ?: 256;
+		int count = *c ? *c : 256;
 		uint8_t ram_bank = read6502(0, 0);
 		int i = 0;
 		if (channels[channel].f && channels[channel].write) {
