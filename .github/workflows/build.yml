@@ -108,6 +108,84 @@ jobs:
         with:
           name: x16emu_win64
           path: emu_binaries/*
+  build-win-msvc:
+    name: build-win-msvc (${{ matrix.arch }}${{ matrix.midi == 'ON' && '-midi' || '' }})
+    needs: [README]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, i686, arm64]
+        midi: ['OFF', 'ON']
+        # Pull requests build without MIDI only.
+        exclude:
+          - midi: ${{ github.event_name == 'pull_request' && 'ON' || 'none' }}
+        include:
+          - { arch: x86_64, runner: windows-latest, platform: x64,   triplet: x64-windows-x16emu,   package: x16emu_win64-msvc }
+          - { arch: i686,   runner: windows-latest, platform: Win32, triplet: x86-windows-x16emu,   package: x16emu_win32-msvc }
+          - { arch: arm64,  runner: windows-11-arm, platform: ARM64, triplet: arm64-windows-x16emu, package: x16emu_win-arm64-msvc }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Fetch ROM
+        uses: ./.github/actions/fetch-rom
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: ./.github/actions/msvc-cmake
+      - name: Set up the vcpkg binary cache
+        # A new runner image can change the package hashes.
+        id: vcpkg-cache
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'vcpkg-cache'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Add-Content $env:GITHUB_ENV "VCPKG_BINARY_SOURCES=clear;files,$dir,readwrite"
+          Add-Content $env:GITHUB_OUTPUT "dir=$dir"
+          Add-Content $env:GITHUB_OUTPUT "image=$env:ImageOS-$env:ImageVersion"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ steps.vcpkg-cache.outputs.dir }}
+          key: vcpkg-${{ matrix.triplet }}-midi-${{ matrix.midi }}-${{ steps.vcpkg-cache.outputs.image }}-${{ hashFiles('vcpkg.json', 'vcpkg-triplets/**') }}
+          restore-keys: |
+            vcpkg-${{ matrix.triplet }}-midi-${{ matrix.midi }}-
+      - name: Build Emulator
+        # Trace is off: rom_lst.h has a string literal over MSVC's 16380 bytes
+        # (C2026).
+        run: |
+          cmake -B build -A ${{ matrix.platform }} `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE/vcpkg-triplets" `
+            -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} `
+            -DVCPKG_MANIFEST_FEATURES=${{ matrix.midi == 'ON' && 'midi' || '' }} `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DENABLE_FLUIDSYNTH=${{ matrix.midi }} `
+            -DENABLE_TRACE=OFF
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release
+      - name: Package Emulator
+        run: |
+          mkdir emu_binaries
+          cp build/Release/x16emu.exe, build/Release/makecart.exe emu_binaries
+          cp sdcard.img.zip, THIRD-PARTY-NOTICES.txt, LICENSE emu_binaries
+          cp latest_rom/rom.bin, latest_rom/*.sym emu_binaries
+      - name: Package FluidSynth
+        if: matrix.midi == 'ON'
+        run: cp build/vcpkg_installed/${{ matrix.triplet }}/bin/libfluidsynth-3.dll emu_binaries
+      - uses: actions/download-artifact@v4
+        with:
+          name: readme-pdf
+          path: emu_binaries
+      - name: Fetch x16-docs PDFs
+        # The artifact expires, and x16-docs releases have no PDFs.
+        continue-on-error: true
+        run: gh run download -R X16Community/x16-docs -n x16-docs-pdf --dir emu_binaries
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.package }}${{ matrix.midi == 'ON' && '-midi' || '' }}
+          path: emu_binaries/*
   build-linux-x86_64:
     needs: [README]
     runs-on: ubuntu-22.04
