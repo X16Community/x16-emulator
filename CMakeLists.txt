@@ -23,9 +23,13 @@ if(ENABLE_LTO)
 endif()
 
 # Common compiler warnings/flags
-add_compile_options(-Wall -Werror)
 if(MSVC)
-    add_compile_options(/WX) # Windows MSVC equivalent
+    # Off: C4018 signed/unsigned comparison, C4098 void function returning a
+    # value, C4244, C4267 and C4305 narrowing, C4334 32-bit shift widened.
+    add_compile_options(/W3 /WX /wd4018 /wd4098 /wd4244 /wd4267 /wd4305 /wd4334)
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE)
+else()
+    add_compile_options(-Wall -Werror)
 endif()
 
 set(GIT_REV_HEADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -91,6 +95,19 @@ elseif(EMSCRIPTEN)
         message(FATAL_ERROR "[x16] FluidSynth cannot be enabled for wasm builds.")
     elseif (ENABLE_FLUIDSYNTH STREQUAL "AUTO")
         message(STATUS "[x16] FluidSynth disabled for wasm builds.")
+    endif()
+elseif(MSVC)
+    # vcpkg provides a CMake package, and no pkg-config.
+    if(ENABLE_FLUIDSYNTH STREQUAL "ON")
+        find_package(FluidSynth CONFIG REQUIRED)
+    else()
+        find_package(FluidSynth CONFIG QUIET)
+    endif()
+    if(FluidSynth_FOUND)
+        set(USE_FLUIDSYNTH TRUE)
+        message(STATUS "[x16] FluidSynth found and enabled.")
+    else()
+        message(WARNING "[x16] FluidSynth not found. MIDI support disabled (auto).")
     endif()
 else()
     if(NOT PKG_CONFIG_FOUND)
@@ -241,7 +258,11 @@ endif()
 
 if(USE_FLUIDSYNTH)
     add_compile_definitions(HAS_FLUIDSYNTH)
-    target_link_libraries(x16emu PRIVATE PkgConfig::FLUIDSYNTH)
+    if(MSVC)
+        target_link_libraries(x16emu PRIVATE FluidSynth::libfluidsynth)
+    else()
+        target_link_libraries(x16emu PRIVATE PkgConfig::FLUIDSYNTH)
+    endif()
 endif()
 
 # Windows Specifics

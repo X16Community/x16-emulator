@@ -1,0 +1,18 @@
+{
+  "name": "x16emu",
+  "version-string": "50",
+  "description": "Commander X16 Emulator",
+  "builtin-baseline": "544a4c5c297e60e4ac4a5a1810df66748d908869",
+  "dependencies": [
+    "sdl2",
+    "zlib"
+  ],
+  "features": {
+    "midi": {
+      "description": "FluidSynth, which the emulator loads at runtime",
+      "dependencies": [
+        "fluidsynth"
+      ]
+    }
+  }
+}
