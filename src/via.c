@@ -145,15 +145,9 @@ via_write(via_t *via, uint8_t reg, uint8_t value)
 }
 
 static void
-via_step(via_t *via, unsigned clocks)
+via_step(via_t *via, uint32_t clocks)
 {
 	if (clocks == 0) return;
-
-	// no steps larger than 16-bits
-	while (clocks > 0xffff) {
-		via_step(via, 0xffff);
-		clocks -= 0xffff;
-	}
 
 	// TODO there's currently no timestamp mechanism to mark exact transition
 	// times, since there's currently no peripherals that require those
@@ -161,7 +155,8 @@ via_step(via_t *via, unsigned clocks)
 	uint8_t ifr = via->registers[13];
 	// handle timers
 
-	uint16_t cnt, tclk;
+	uint16_t cnt;
+	uint32_t tclk;
 	// counter always update even if it's not "running"
 	cnt = via->timer_count[0];
 	tclk = clocks;
@@ -178,7 +173,7 @@ via_step(via_t *via, unsigned clocks)
 
 			// if the remaining number of ticks is at least one full wrap around, we can fast forward.
 			// reload + 2 cycles is enough to count down to 0, then 0xffff, then another reload
-			tclk %= reload + 2;
+			tclk %= (uint32_t)reload + 2;
 
 			// if tclk <= reload we won't roll over to 0xffff, so clear the timer loaded
 			// flag. Otherwise, leave it set because the next cycle will be the next reload.
