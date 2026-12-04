@@ -34,6 +34,8 @@ via_init(via_t *via)
 	for (int i = 11; i < 15; i++) via->registers[i] = 0;
 	via->timer_running[0] = false;
 	via->timer_running[1] = false;
+	via->timer_loaded[0] = false;
+	via->timer_loaded[1] = false;
 }
 
 static void
