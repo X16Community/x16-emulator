@@ -15,12 +15,10 @@
 #include "joystick.h"
 
 typedef struct {
-	unsigned timer_count[2];
-	unsigned pb6_pulse_counts;
+	uint16_t timer_count[2];
 	uint8_t registers[15];
-	bool timer1_m1;
 	bool timer_running[2];
-	bool pb7_output;
+	bool timer_loaded[2];
 } via_t;
 
 static via_t via[2];
@@ -36,8 +34,8 @@ via_init(via_t *via)
 	for (int i = 11; i < 15; i++) via->registers[i] = 0;
 	via->timer_running[0] = false;
 	via->timer_running[1] = false;
-	via->timer1_m1 = false;
-	via->pb7_output = true;
+	via->timer_loaded[0] = false;
+	via->timer_loaded[1] = false;
 }
 
 static void
@@ -116,14 +114,17 @@ via_write(via_t *via, uint8_t reg, uint8_t value)
 			via->registers[13] &= ~0x40;
 			via->registers[7] = value;
 			if (reg == 5) {
-				via->timer_count[0] = ((unsigned)value << 8) | via->registers[6];
+				// the counter load will be redone in the next via_step, but do
+				// it here so it's properly observable in the debugger
+				via->timer_count[0] = (uint16_t)via->registers[6] | ((uint16_t)value << 8);
+				via->timer_loaded[0] = true;
 				via->timer_running[0] = true;
-				via->pb7_output = false;
 			}
 			break;
 		case 9: // T2H
 			via->registers[13] &= ~0x20;
-			via->timer_count[1] = ((unsigned)value << 8) | via->registers[8];
+			via->timer_count[1] = (uint16_t)via->registers[8] | ((uint16_t)value << 8);
+			via->timer_loaded[1] = true;
 			via->timer_running[1] = true;
 			break;
 		case 10: // SR
@@ -146,62 +147,80 @@ via_write(via_t *via, uint8_t reg, uint8_t value)
 }
 
 static void
-via_step(via_t *via, unsigned clocks)
+via_step(via_t *via, uint32_t clocks)
 {
+	if (clocks == 0) return;
+
 	// TODO there's currently no timestamp mechanism to mark exact transition
 	// times, since there's currently no peripherals that require those
 	uint8_t acr = via->registers[11];
 	uint8_t ifr = via->registers[13];
 	// handle timers
-	unsigned cnt;
-	uint32_t tclk, tclk_s, reload;
+
+	// cnt (and reload, below) is really 16-bits, but we're doing 32-bit math and comparisons with
+	// clocks/tclk. only the low 16-bits will be stored, and 16-bit rollover is the normal timer
+	// behavior
+	uint32_t cnt, tclk;
+
 	// counter always update even if it's not "running"
 	cnt = via->timer_count[0];
 	tclk = clocks;
 	while (tclk > 0) {
-		if (via->timer1_m1) {
-			reload = (((uint32_t)via->registers[7] << 8) | via->registers[6]);
-			tclk_s = reload + 1;
-			if (tclk < tclk_s) tclk_s = tclk;
-			cnt = reload - tclk_s + 1;
-			via->timer1_m1 = false;
-		} else if (cnt < tclk) {
-			if (via->timer_running[0]) {
-				ifr |= 0x40;
-				via->pb7_output ^= true;
-				if (!(acr & 0x40)) via->timer_running[0] = false;
-			}
-			if (tclk - cnt == 1) {
-				// special, -1 state
-				cnt = 0xffff;
-				via->timer1_m1 = true;
-				tclk_s = 1;
-			} else {
-				reload = (((uint32_t)via->registers[7] << 8) | via->registers[6]);
-				tclk_s = cnt + reload + 2;
-				if (tclk < tclk_s) tclk_s = tclk;
-				cnt += reload - tclk_s + 2;
-			}
-		} else {
-			cnt -= tclk;
-			break;
+		bool irq = false;
+		if (via->timer_loaded[0]) {
+			// Timer 1 was just loaded manually, or needs to be automatically reloaded
+
+			uint32_t reload = (uint32_t)via->registers[6] | ((uint32_t)via->registers[7] << 8);
+			tclk--; // load takes a cycle (even when the last cycle was a manual load)
+
+			// enough ticks left to hit 0
+			irq = (tclk >= reload);
+
+			// if the remaining number of ticks is at least one full wrap around, we can fast forward.
+			// reload + 2 cycles is enough to count down to 0, then 0xffff, then another reload
+			tclk %= reload + 2;
+
+			// if tclk <= reload we won't roll over to 0xffff, so clear the timer loaded
+			// flag. Otherwise, leave it set because the next cycle will be the next reload.
+			if (tclk <= reload) via->timer_loaded[0] = false;
+			cnt = reload - tclk;
+			tclk = 0;
 		}
-		tclk -= tclk_s;
+		else if (cnt < tclk) {
+			irq = (cnt > 0); // irq fired last cycle if cnt == 0
+			tclk -= cnt + 1; // consume enough cycles to roll over to 0xffff
+			cnt = 0xffff; // 0xffff is observable for one cycle before reload
+			via->timer_loaded[0] = true; // mark for reload next cycle
+			// NB Timer 1 always reloads from the latch, even in one-shot
+			// mode. one-shot vs continuous only changes the interrupt frequency
+		}
+		else {
+			// this step does not pass 0
+			cnt -= tclk;
+			tclk = 0;
+		}
+		if (via->timer_running[0] && (irq || cnt == 0)) {
+			ifr |= 0x40; // set timer 1 interrupt flag
+			via->timer_running[0] = acr & 0x40; // still running if bit 6 is high (continuous mode)
+		}
 	}
-	via->timer_count[0] = (unsigned)cnt;
+	via->timer_count[0] = (uint16_t)cnt;
 
 	cnt = via->timer_count[1];
-	tclk = (acr & 0x20) ? via->pb6_pulse_counts : clocks;
-	via->pb6_pulse_counts = 0;
-	if (cnt < tclk) {
-		if (via->timer_running[1]) {
-			ifr |= 0x20;
-			via->timer_running[1] = false;
-		}
-		via->timer_count[1] = 0x10000 + cnt - tclk;
-	} else {
-		via->timer_count[1] -= tclk;
+	// ignore pb6 pulse mode
+	tclk = clocks;
+	if (via->timer_loaded[1]) {
+		// Timer 2 was just manually loaded
+		via->timer_loaded[1] = false;
+		tclk--; // loaded value persists one cycle
 	}
+	if (via->timer_running[1] && cnt <= tclk) {
+		ifr |= 0x20; // set timer 2 interrupt flag
+		via->timer_running[1] = false; // timer 2 is one shot only
+	}
+	// Timer 2 always continues past 0xffff
+	cnt -= tclk;
+	via->timer_count[1] = (uint16_t)cnt;
 
 	// TODO Cxx pin and shift register handling
 	
