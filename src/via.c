@@ -157,8 +157,11 @@ via_step(via_t *via, uint32_t clocks)
 	uint8_t ifr = via->registers[13];
 	// handle timers
 
-	uint16_t cnt;
-	uint32_t tclk;
+	// cnt (and reload, below) is really 16-bits, but we're doing 32-bit math and comparisons with
+	// clocks/tclk. only the low 16-bits will be stored, and 16-bit rollover is the normal timer
+	// behavior
+	uint32_t cnt, tclk;
+
 	// counter always update even if it's not "running"
 	cnt = via->timer_count[0];
 	tclk = clocks;
@@ -167,7 +170,7 @@ via_step(via_t *via, uint32_t clocks)
 		if (via->timer_loaded[0]) {
 			// Timer 1 was just loaded manually, or needs to be automatically reloaded
 
-			uint16_t reload = (uint16_t)via->registers[6] | ((uint16_t)via->registers[7] << 8);
+			uint32_t reload = (uint32_t)via->registers[6] | ((uint32_t)via->registers[7] << 8);
 			tclk--; // load takes a cycle (even when the last cycle was a manual load)
 
 			// enough ticks left to hit 0
@@ -175,7 +178,7 @@ via_step(via_t *via, uint32_t clocks)
 
 			// if the remaining number of ticks is at least one full wrap around, we can fast forward.
 			// reload + 2 cycles is enough to count down to 0, then 0xffff, then another reload
-			tclk %= (uint32_t)reload + 2;
+			tclk %= reload + 2;
 
 			// if tclk <= reload we won't roll over to 0xffff, so clear the timer loaded
 			// flag. Otherwise, leave it set because the next cycle will be the next reload.
@@ -201,7 +204,7 @@ via_step(via_t *via, uint32_t clocks)
 			via->timer_running[0] = acr & 0x40; // still running if bit 6 is high (continuous mode)
 		}
 	}
-	via->timer_count[0] = cnt;
+	via->timer_count[0] = (uint16_t)cnt;
 
 	cnt = via->timer_count[1];
 	// ignore pb6 pulse mode
@@ -217,7 +220,7 @@ via_step(via_t *via, uint32_t clocks)
 	}
 	// Timer 2 always continues past 0xffff
 	cnt -= tclk;
-	via->timer_count[1] = cnt;
+	via->timer_count[1] = (uint16_t)cnt;
 
 	// TODO Cxx pin and shift register handling
 	
