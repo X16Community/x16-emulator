@@ -878,7 +878,10 @@ static void tyx() {
 }
 
 static void tcs() {
-    regs.sp = regs.c;
+	if (regs.e)
+		regs.sp = 0x100 | (uint16_t)regs.a;
+	else
+		regs.sp = regs.c;
 }
 
 static void tsc() {
