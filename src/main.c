@@ -1385,35 +1385,11 @@ set_kernal_status(uint8_t s)
 	return true;
 }
 
-bool
-handle_ieee_intercept()
+static bool handling_ieee_intercept = false;
+
+static bool
+real_handle_ieee_intercept()
 {
-	if (no_ieee_intercept) {
-		return false;
-	}
-
-	if (regs.pc < 0xFEA8 || (is_gen2 && regs.k != 0) || !is_kernal()) {
-		return false;
-	}
-
-	if (has_serial) {
-		// if we do bit-level serial bus emulation, we don't
-		// do high-level KERNAL IEEE API interception
-		return false;
-	}
-
-	if (sdcard_attached && !prg_file && !using_hostfs) {
-		// if should emulate an SD card (and don't need to
-		// hack a PRG into RAM), we skip HostFS if it uses unit 8
-		return false;
-	}
-
-	if (sdcard_attached && prg_file && prg_finished_loading && !using_hostfs) {
-		// also skip if we should do SD card and we're done
-		// with the PRG hack if HostFS uses unit 8
-		return false;
-	}
-
 	uint64_t base_ticks = SDL_GetPerformanceCounter();
 
 	static int count_unlistn = 0;
@@ -1558,7 +1534,7 @@ handle_ieee_intercept()
 		// Add the number CPU cycles equivalent to the amount of time that the operation actually took
 		// to prevent the emu from warping after a hostfs load
 		uint64_t perf_diff = SDL_GetPerformanceCounter() - base_ticks;
-		uint32_t missed_ticks = (uint64_t)(perf_diff * 1000000ULL * MHZ) / SDL_GetPerformanceFrequency();
+		uint64_t missed_ticks = (uint64_t)(perf_diff * 1000000ULL * MHZ) / SDL_GetPerformanceFrequency();
 		clockticks6502 += missed_ticks;
 		if (s >= 0) {
 			if (!set_kernal_status(s)) {
@@ -1574,11 +1550,89 @@ handle_ieee_intercept()
 	return handled;
 }
 
+bool
+handle_ieee_intercept()
+{
+	if (no_ieee_intercept) {
+		return false;
+	}
+
+	if (regs.pc < 0xFEA8 || (is_gen2 && regs.k != 0) || !is_kernal()) {
+		return false;
+	}
+
+	if (has_serial) {
+		// if we do bit-level serial bus emulation, we don't
+		// do high-level KERNAL IEEE API interception
+		return false;
+	}
+
+	if (sdcard_attached && !prg_file && !using_hostfs) {
+		// if should emulate an SD card (and don't need to
+		// hack a PRG into RAM), we skip HostFS if it uses unit 8
+		return false;
+	}
+
+	if (sdcard_attached && prg_file && prg_finished_loading && !using_hostfs) {
+		// also skip if we should do SD card and we're done
+		// with the PRG hack if HostFS uses unit 8
+		return false;
+	}
+
+	handling_ieee_intercept = true;
+	bool handled = real_handle_ieee_intercept();
+	handling_ieee_intercept = false;
+	return handled;
+}
+
 void
 emscripten_main_loop(void) {
 	emulator_loop(NULL);
 }
 
+
+void emulator_step_peripherals() {
+	static uint64_t already_stepped_to = 0;
+
+	// Don't step while handling a hostfs intercept or the cycle counts get messed up
+	if (handling_ieee_intercept) return;
+
+	if (clockticks6502 < already_stepped_to) {
+		char bank[3] = "--";
+		if (regs.pc >= 0xc000) snprintf(bank, sizeof(bank), "%02hhX", memory_get_rom_bank());
+		else if (regs.pc >= 0xa000) snprintf(bank, sizeof(bank), "%02hhX", memory_get_ram_bank());
+		fprintf(stderr, "ERROR: stepped too far ahead: PC=%s:%04hX, stepped_to: %lu, clockticks6502: %lu\n",
+				bank, regs.pc, already_stepped_to, clockticks6502);
+	}
+	else if (already_stepped_to != clockticks6502) {
+		uint64_t clocks = clockticks6502 - already_stepped_to;
+		already_stepped_to = clockticks6502;
+
+		// TODO these step functions take [uint32_t clocks] so in principle [clocks] could be
+		// truncated. but in practice that matches the old behavior anyway (with 32-bit rollover) so
+		// not necessary to fix right now. would only really matter if we stepped >8m56s (at 8MHz)
+		// in one go
+		via1_step(clocks);
+		vera_spi_step(MHZ, clocks);
+		if (has_serial) {
+			serial_step(clocks);
+		}
+		if (has_via2) {
+			via2_step(clocks);
+		}
+
+		for (uint64_t i = 0; i < clocks; i++) {
+			i2c_step();
+		}
+		rtc_step(clocks);
+
+		if (!headless) {
+			audio_step(clocks);
+		}
+
+		midi_serial_step(clocks);
+	}
+}
 
 void *
 emulator_loop(void *param)
@@ -1708,37 +1762,24 @@ emulator_loop(void *param)
 #endif
 
 		if (handle_ieee_intercept()) {
+			emulator_step_peripherals();
 			continue;
 		}
 
 		instruction_counter += waiting ^ 0x1;
 
 		step6502();
+
+		emulator_step_peripherals();
+
 		uint32_t clocks = clockticks6502 - old_clockticks6502;
 		old_clockticks6502 = clockticks6502;
+
 		bool new_frame = false;
-		via1_step(clocks);
-		vera_spi_step(MHZ, clocks);
-		if (has_serial) {
-			serial_step(clocks);
-		}
-		if (has_via2) {
-			via2_step(clocks);
-		}
+		// Don't step video with perhipherals, it's more complicated
 		if (!headless) {
 			new_frame |= video_step(MHZ, clocks, false);
 		}
-
-		for (uint32_t i = 0; i < clocks; i++) {
-			i2c_step();
-		}
-		rtc_step(clocks);
-
-		if (!headless) {
-			audio_step(clocks);
-		}
-
-		midi_serial_step(clocks);
 
 		if (!headless && new_frame) {
 			if (nvram_dirty && nvram_path) {

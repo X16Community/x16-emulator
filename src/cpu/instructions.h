@@ -14,7 +14,7 @@
 //          instruction handler functions
 //
 static void adc() {
-    penaltyop = 1;
+    if (penaltyaddr) clockticks6502++;
     if (regs.status & FLAG_DECIMAL) {
         uint16_t tmp, tmp2;
         uint32_t tmpov;
@@ -71,7 +71,9 @@ static void adc() {
             uint8_t ovresult = (tmp & 0x0F) | (tmpov & 0xF0);
             overflowcalc8((uint16_t)ovresult, (uint16_t)regs.a, value);
         }
-        clockticks6502 += (uint32_t)(!regs.is65c816);
+        if (!regs.is65c816) {
+            clockticks6502++;
+        }
     } else {
         if (memory_16bit()) {
             value = getvalue(1);
@@ -93,7 +95,7 @@ static void adc() {
 }
 
 static void and() {
-    penaltyop = 1;
+    if (penaltyaddr) clockticks6502++;
     value = getvalue(memory_16bit());
     result = acc_for_mode() & value;
 
@@ -104,8 +106,10 @@ static void and() {
 }
 
 static void asl() {
+    if (penaltyaddr) clockticks6502++;
     value = getvalue(memory_16bit());
     result = value << 1;
+    if (addrtable[opcode] != acc) clockticks6502++; // 1 cycle for modify
 
     carrycalc(result, memory_16bit());
     zerocalc(result, memory_16bit());
@@ -119,8 +123,9 @@ static void _do_branch(int condition) {
         oldpc = regs.pc;
         regs.pc += reladdr;
         clockticks6502++;
-        if ((oldpc & 0xFF00) != (regs.pc & 0xFF00)) //check if jump crossed a page boundary
-            penaltye = 1;
+        if ((oldpc & 0xFF00) != (regs.pc & 0xFF00)) { //check if jump crossed a page boundary
+            if (regs.e) clockticks6502++;
+        }
     }
 }
 
@@ -137,6 +142,7 @@ static void beq() {
 }
 
 static void bit() {
+    if (penaltyaddr) clockticks6502++;
     value = getvalue(memory_16bit());
     result = acc_for_mode() & value;
 
@@ -161,8 +167,7 @@ static void bpl() {
 }
 
 static void brk() {
-    penaltyn = 1;
-    regs.pc++;
+    (void)tick_read6502(regs.pc++, regs.k); // Read and discard signature byte
 
     interrupt6502(INT_BRK);
 }
@@ -196,7 +201,7 @@ static void clv() {
 }
 
 static void cmp() {
-    penaltyop = 1;
+    if (penaltyaddr) clockticks6502++;
     value = getvalue(memory_16bit());
 
     if (memory_16bit()) {
@@ -217,8 +222,7 @@ static void cmp() {
 }
 
 static void cop() {
-    penaltyn = 1;
-    regs.pc++;
+    (void)tick_read6502(regs.pc++, regs.k); // Read and discard signature byte
 
     interrupt6502(INT_COP);
 }
@@ -262,8 +266,10 @@ static void cpy() {
 }
 
 static void dec() {
+    if (penaltyaddr) clockticks6502++;
     value = getvalue(memory_16bit());
     result = value - 1;
+    if (addrtable[opcode] != acc) clockticks6502++;
 
     zerocalc(result, memory_16bit());
     signcalc(result, memory_16bit());
@@ -296,7 +302,7 @@ static void dey() {
 }
 
 static void eor() {
-    penaltyop = 1;
+    if (penaltyaddr) clockticks6502++;
     value = getvalue(memory_16bit());
     result = acc_for_mode() ^ value;
 
@@ -307,8 +313,10 @@ static void eor() {
 }
 
 static void inc() {
+    if (penaltyaddr) clockticks6502++;
     value = getvalue(memory_16bit());
     result = value + 1;
+    if (addrtable[opcode] != acc) clockticks6502++;
 
     zerocalc(result, memory_16bit());
     signcalc(result, memory_16bit());
@@ -349,21 +357,45 @@ static void jmp() {
     regs.pc = ea;
 }
 
+static void jsr_ainx();
 static void jsr() {
+    if (opcode == 0xFC) {
+        jsr_ainx();
+        return;
+    }
+    clockticks6502++; // 1 cycle IO between read addr and push
     push16(regs.pc - 1);
     regs.pc = ea;
 }
 
+static void jsr_ainx() {
+    // jsr (addr, X) pushes to the stack in between addr reads
+    uint16_t ealo = tick_read6502(regs.pc++, regs.k);
+    push16(regs.pc); // not pc-1, pc is still pointing to the last byte of the address
+    uint16_t eahelp = (((uint16_t)tick_read6502(regs.pc++, regs.k)) << 8) | (ealo & 0x00FF);
+    clockticks6502++; // 1 cycle for adding .X
+    eahelp = (eahelp + regs.x) & 0xFFFF;
+    // Does ea even matter in this instruction?
+    ea = tick_read6502(eahelp, regs.k);
+    ea |= ((uint32_t)tick_read6502(eahelp+1, regs.k) << 8);
+    regs.pc = ea;
+}
+
 static void jsl() {
+    // jsl pushes to the stack between addr reads
+    uint16_t addr = tick_read6502(regs.pc++, regs.k);
+    addr |= ((uint16_t)tick_read6502(regs.pc++, regs.k)) << 8;
     push8(regs.k);
+    clockticks6502++; // 1 cycle IO
+    uint8_t k = tick_read6502(regs.pc++, regs.k);
     push16(regs.pc - 1);
-    regs.pc = ea & 0xFFFF;
-    regs.k = ea >> 16;
+    ea = (((uint32_t)k) << 16) | (uint32_t)addr;
+    regs.pc = addr;
+    regs.k = k;
 }
 
 static void lda() {
-    penaltyop = 1;
-    penaltym = 1;
+    if (penaltyaddr) clockticks6502++;
 
     if (memory_16bit()) {
         regs.c = getvalue(1);
@@ -378,8 +410,7 @@ static void lda() {
 }
 
 static void ldx() {
-    penaltyop = 1;
-    penaltyx = 1;
+    if (penaltyaddr) clockticks6502++;
 
     if (index_16bit()) {
         regs.x = getvalue(1);
@@ -394,8 +425,7 @@ static void ldx() {
 }
 
 static void ldy() {
-    penaltyop = 1;
-    penaltyx = 1;
+    if (penaltyaddr) clockticks6502++;
 
     if (index_16bit()) {
         regs.y = getvalue(1);
@@ -409,8 +439,10 @@ static void ldy() {
 }
 
 static void lsr() {
+    if (penaltyaddr) clockticks6502++;
     value = getvalue(memory_16bit());
     result = value >> 1;
+    if (addrtable[opcode] != acc) clockticks6502++;
 
     if (value & 1) setcarry();
         else clearcarry();
@@ -421,20 +453,29 @@ static void lsr() {
 }
 
 static void nop() {
+    if (addrtable[opcode] == imm8 || addrtable[opcode] == imm16) {
+        (void)getvalue(addrtable[opcode] == imm16); // read and discard immediate
+    }
+    if (ticktable[opcode] == 1) clockticks6502--;
     switch (opcode) {
-        case 0x1C:
-        case 0x3C:
-        case 0x5C:
-        case 0x7C:
-        case 0xDC:
-        case 0xFC:
-            penaltyop = 1;
-            break;
+    case 0x5C:
+        clockticks6502+=5;
+        break;
+    case 0x54:
+    case 0xD4:
+    case 0xF4:
+        clockticks6502+=2;
+        break;
+    case 0xDC:
+    case 0xFC:
+    case 0x44:
+        clockticks6502++;
+        break;
     }
 }
 
 static void ora() {
-    penaltyop = 1;
+    if (penaltyaddr) clockticks6502++;
     value = getvalue(memory_16bit());
     result = acc_for_mode() | value;
 
@@ -481,6 +522,7 @@ static void php() {
 }
 
 static void pla() {
+    clockticks6502++; // extra cycle IO before pull
     if (memory_16bit()) {
         regs.c = pull16();
         zerocalc(regs.c, 1);
@@ -493,16 +535,19 @@ static void pla() {
 }
 
 static void plb() {
+    clockticks6502++; // extra cycle IO before pull
     regs.db = pull8();
     zerocalc(regs.db, 0);
     signcalc(regs.db, 0);
 }
 
 static void pld() {
+    clockticks6502++; // extra cycle IO before pull
     regs.dp = pull16();
 }
 
 static void plp() {
+    clockticks6502++; // extra cycle IO before pull
     regs.status = pull8();
     if (regs.e) {
         regs.status |= FLAG_INDEX_WIDTH | FLAG_MEMORY_WIDTH;
@@ -514,6 +559,7 @@ static void plp() {
 
 static void rep() {
     value = getvalue(0);
+    clockticks6502++; // extra cycle for rep
     regs.status &= ~(value & 0xFF);
 
     if (regs.e) {
@@ -522,8 +568,10 @@ static void rep() {
 }
 
 static void rol() {
+    if (penaltyaddr) clockticks6502++;
     value = getvalue(memory_16bit());
     result = (value << 1) | (regs.status & FLAG_CARRY);
+    if (addrtable[opcode] != acc) clockticks6502++;
 
     carrycalc(result, memory_16bit());
     zerocalc(result, memory_16bit());
@@ -533,8 +581,10 @@ static void rol() {
 }
 
 static void ror() {
+    if (penaltyaddr) clockticks6502++;
     value = getvalue(memory_16bit());
     result = (value >> 1) | ((regs.status & FLAG_CARRY) << (memory_16bit() ? 15 : 7));
+    if (addrtable[opcode] != acc) clockticks6502++;
 
     if (value & 1) setcarry();
         else clearcarry();
@@ -545,6 +595,7 @@ static void ror() {
 }
 
 static void rti() {
+    clockticks6502++; // extra cycle
     regs.status = pull8();
     value = pull16();
     regs.pc = value;
@@ -561,18 +612,21 @@ static void rti() {
 }
 
 static void rtl() {
+    clockticks6502++; // extra cycle
     value = pull16();
     regs.pc = value + 1;
     regs.k = pull8();
 }
 
 static void rts() {
+    clockticks6502++; // extra cycle
     value = pull16();
+    clockticks6502++; // and another
     regs.pc = value + 1;
 }
 
 static void sbc() {
-    penaltyop = 1;
+    if (penaltyaddr) clockticks6502++;
 
     if (regs.status & FLAG_DECIMAL) {
         uint16_t tmp, tmp2;
@@ -643,7 +697,9 @@ static void sbc() {
             overflowcalc8((uint16_t)ovresult, (uint16_t)regs.a, value ^ 0xFF);
         }
 
-        clockticks6502 += (uint32_t)(!regs.is65c816);
+        if (!regs.is65c816) {
+            clockticks6502++;
+        }
     } else {
         if (memory_16bit()) {
             value = getvalue(1) ^ 0xFFFF;
@@ -678,6 +734,7 @@ static void sei() {
 
 static void sep() {
     regs.status |= getvalue(0) & 0xFF;
+    clockticks6502++; // extra cycle for sep
     if (regs.e) {
         regs.status |= FLAG_INDEX_WIDTH | FLAG_MEMORY_WIDTH;
     }
@@ -688,6 +745,8 @@ static void sep() {
 }
 
 static void sta() {
+    if (addrtable[opcode] == absx || addrtable[opcode] == absy || addrtable[opcode] == indy)
+        clockticks6502++;
     putvalue(acc_for_mode(), memory_16bit());
 }
 
@@ -819,7 +878,10 @@ static void tyx() {
 }
 
 static void tcs() {
-    regs.sp = regs.c;
+	if (regs.e)
+		regs.sp = 0x100 | (uint16_t)regs.a;
+	else
+		regs.sp = regs.c;
 }
 
 static void tsc() {
@@ -834,13 +896,14 @@ static void mvn() {
     regs.db = destBank;
 
     if (index_16bit()) {
-        write6502(regs.y++, destBank, read6502(regs.x++, sourceBank));
+        tick_write6502(regs.y++, destBank, tick_read6502(regs.x++, sourceBank));
     } else {
-        write6502(regs.yl++, destBank, read6502(regs.xl++, sourceBank));
+        tick_write6502(regs.yl++, destBank, tick_read6502(regs.xl++, sourceBank));
     }
     if (--regs.c != 0xFFFF) {
         regs.pc -= 3;
     }
+    clockticks6502 += 2; // 2 cycles between read/write
 }
 
 static void mvp() {
@@ -849,19 +912,22 @@ static void mvp() {
     regs.db = ea;
 
     if (index_16bit()) {
-        write6502(regs.y--, destBank, read6502(regs.x--, sourceBank));
+        tick_write6502(regs.y--, destBank, tick_read6502(regs.x--, sourceBank));
     } else {
-        write6502(regs.yl--, destBank, read6502(regs.xl--, sourceBank));
+        tick_write6502(regs.yl--, destBank, tick_read6502(regs.xl--, sourceBank));
     }
     if (--regs.c != 0xFFFF) {
         regs.pc -= 3;
     }
+    clockticks6502 += 2; // 2 cycles between read/write
 }
 
 static void wdm() {
+    (void)tick_read6502(regs.pc++, regs.k); // read and discard "argument" byte
 }
 
 static void xba() {
+    clockticks6502++;
     uint8_t tmp = regs.b;
     regs.b = regs.a;
     regs.a = tmp;

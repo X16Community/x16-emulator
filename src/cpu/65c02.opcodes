@@ -84,9 +84,9 @@ wai imp 3 $cb
 
 dbg imp 1 $DB
 
-nop imp 8 $5c
-nop imp 4 $dc
-nop imp 4 $fc
+nop imm16 8 $5c
+nop imm16 4 $dc
+nop imm16 4 $fc
 
 nop imm8 2 $02
 nop imm8 2 $22

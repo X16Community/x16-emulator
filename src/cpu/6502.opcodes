@@ -28,7 +28,7 @@ and zp   3 $25
 and zpx  4 $35
 
 asl abso 6 $0e
-asl absx 7 $1e
+asl absx 6 $1e
 asl acc  2 $0a
 asl zp   5 $06
 asl zpx  6 $16
@@ -70,7 +70,7 @@ cpy immx  2 $c0
 cpy zp   3 $c4
 
 dec abso 6 $ce
-dec absx 7 $de
+dec absx 6 $de
 dec zp   5 $c6
 dec zpx  6 $d6
 
@@ -87,7 +87,7 @@ eor zp   3 $45
 eor zpx  4 $55
 
 inc abso 6 $ee
-inc absx 7 $fe
+inc absx 6 $fe
 inc zp   5 $e6
 inc zpx  6 $f6
 
@@ -120,7 +120,7 @@ ldy zp   3 $a4
 ldy zpx  4 $b4
 
 lsr abso 6 $4e
-lsr absx 7 $5e
+lsr absx 6 $5e
 lsr acc  2 $4a
 lsr zp   5 $46
 lsr zpx  6 $56
@@ -140,13 +140,13 @@ pla imp  4 $68
 plp imp  4 $28
 
 rol abso 6 $2e
-rol absx 7 $3e
+rol absx 6 $3e
 rol acc  2 $2a
 rol zp   5 $26
 rol zpx  6 $36
 
 ror abso 6 $6e
-ror absx 7 $7e
+ror absx 6 $7e
 ror acc  2 $6a
 ror zp   5 $66
 ror zpx  6 $76

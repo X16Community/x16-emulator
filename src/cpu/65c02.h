@@ -23,15 +23,21 @@
 // *******************************************************************************************
 
 static void ainx() { 		// absolute indexed branch
+    if (opcode == 0xFC) {
+        return; // jsr (addr,X) is weird, push happens between addr byte reads. everything handled in jsr()
+    }
     uint16_t eahelp, eahelp2;
-    eahelp = (uint16_t)read6502(regs.pc, regs.k) | (uint16_t)((uint16_t)read6502(regs.pc+1, regs.k) << 8);
+    eahelp = (uint16_t)tick_read6502(regs.pc, regs.k);
+	eahelp |= (uint16_t)((uint16_t)tick_read6502(regs.pc+1, regs.k) << 8);
     eahelp = (eahelp + regs.x) & 0xFFFF;
 #if 0
     eahelp2 = (eahelp & 0xFF00) | ((eahelp + 1) & 0x00FF); //replicate 6502 page-boundary wraparound bug
 #else
     eahelp2 = eahelp + 1; // the 65c02 doesn't have the bug
 #endif
-    ea = (uint16_t)read6502(eahelp, regs.k) | ((uint16_t)read6502(eahelp2, regs.k) << 8);
+    clockticks6502++; // 1 cycle for add X
+    ea = (uint16_t)tick_read6502(eahelp, regs.k);
+	ea |= ((uint16_t)tick_read6502(eahelp2, regs.k) << 8);
     regs.pc += 2;
 }
 
@@ -42,6 +48,7 @@ static void ainx() { 		// absolute indexed branch
 // *******************************************************************************************
 
 static void stz() {
+    if (addrtable[opcode] == absx) clockticks6502++;
     putvalue(0, memory_16bit());
 }
 
@@ -54,7 +61,10 @@ static void stz() {
 static void bra() {
     oldpc = regs.pc;
     regs.pc += reladdr;
-    if (regs.e && (oldpc & 0xFF00) != (regs.pc & 0xFF00)) clockticks6502++; //check if jump crossed a page boundary
+    clockticks6502++;
+    if (regs.e && (oldpc & 0xFF00) != (regs.pc & 0xFF00)) {
+        clockticks6502++;
+    }
 }
 
 // *******************************************************************************************
@@ -64,8 +74,6 @@ static void bra() {
 // *******************************************************************************************
 
 static void phx() {
-    penaltym = 1;
-
     if (index_16bit()) {
         push16(regs.x);
     } else {
@@ -74,7 +82,7 @@ static void phx() {
 }
 
 static void plx() {
-    penaltym = 1;
+    clockticks6502++; // extra cycle IO before pull
 
     if (index_16bit()) {
         regs.x = pull16();
@@ -89,8 +97,6 @@ static void plx() {
 }
 
 static void phy() {
-    penaltym = 1;
-
     if (index_16bit()) {
         push16(regs.y);
     } else {
@@ -99,7 +105,7 @@ static void phy() {
 }
 
 static void ply() {
-    penaltym = 1;
+    clockticks6502++; // extra cycle IO before pull
 
     if (index_16bit()) {
         regs.y = pull16();
@@ -122,6 +128,7 @@ static void ply() {
 static void tsb() {
     value = getvalue(memory_16bit()); 							// Read memory
     result = acc_for_mode() & value;                // calculate A & memory
+    clockticks6502++;
     zerocalc(result, memory_16bit()); 								// Set Z flag from this.
     result = value | acc_for_mode(); 				// Write back value read, A bits are set.
     putvalue(result, memory_16bit());
@@ -130,6 +137,7 @@ static void tsb() {
 static void trb() {
     value = getvalue(memory_16bit()); 							// Read memory
     result = acc_for_mode() & value;  			// calculate A & memory
+    clockticks6502++;
     zerocalc(result, memory_16bit()); 								// Set Z flag from this.
     result = value & (memory_16bit() ? regs.c ^ 0xFFFF : regs.a ^ 0xFF); 		    	// Write back value read, A bits are clear.
     putvalue(result, memory_16bit());
@@ -160,10 +168,21 @@ static void wai() {
 //                                     BBR and BBS
 //
 // *******************************************************************************************
+static uint8_t do_zprel() {
+	ea = (uint16_t)tick_read6502(regs.pc++, 0);
+    uint8_t value = getvalue(0);
+    clockticks6502++; // 1 cycle to compare
+
+	reladdr = (uint16_t)tick_read6502(regs.pc++, 0); // rel addr is read on cycle 4
+	if (reladdr & 0x80) reladdr |= 0xFF00;
+    return value;
+}
+
 static void bbr(uint16_t bitmask)
 {
     if (warn_rockwell) rockwell_warning("BBR");
-	if ((getvalue(0) & bitmask) == 0) {
+    uint8_t value = do_zprel();
+	if ((value & bitmask) == 0) {
 		oldpc = regs.pc;
 		regs.pc += reladdr;
 		if ((oldpc & 0xFF00) != (regs.pc & 0xFF00)) clockticks6502 += 2; //check if jump crossed a page boundary
@@ -183,7 +202,9 @@ static void bbr7() { bbr(0x80); }
 static void bbs(uint16_t bitmask)
 {
     if (warn_rockwell) rockwell_warning("BBS");
-	if ((getvalue(0) & bitmask) != 0) {
+    uint8_t value = do_zprel();
+
+	if ((value & bitmask) != 0) {
 		oldpc = regs.pc;
 		regs.pc += reladdr;
 		if ((oldpc & 0xFF00) != (regs.pc & 0xFF00)) clockticks6502 += 2; //check if jump crossed a page boundary
@@ -206,20 +227,33 @@ static void bbs7() { bbs(0x80); }
 //
 // *******************************************************************************************
 
-static void smb0() { if (warn_rockwell) rockwell_warning("SMB0"); putvalue(getvalue(0) | 0x01, 0); }
-static void smb1() { if (warn_rockwell) rockwell_warning("SMB1"); putvalue(getvalue(0) | 0x02, 0); }
-static void smb2() { if (warn_rockwell) rockwell_warning("SMB2"); putvalue(getvalue(0) | 0x04, 0); }
-static void smb3() { if (warn_rockwell) rockwell_warning("SMB3"); putvalue(getvalue(0) | 0x08, 0); }
-static void smb4() { if (warn_rockwell) rockwell_warning("SMB4"); putvalue(getvalue(0) | 0x10, 0); }
-static void smb5() { if (warn_rockwell) rockwell_warning("SMB5"); putvalue(getvalue(0) | 0x20, 0); }
-static void smb6() { if (warn_rockwell) rockwell_warning("SMB6"); putvalue(getvalue(0) | 0x40, 0); }
-static void smb7() { if (warn_rockwell) rockwell_warning("SMB7"); putvalue(getvalue(0) | 0x80, 0); }
+static void smb(uint8_t bitmask) {
+    if (warn_rockwell) rockwell_warning("SMB");
+    uint8_t value = getvalue(0);
+    clockticks6502++;
+    putvalue(value | bitmask, 0);
+}
+static void smb0() { smb(0x01); }
+static void smb1() { smb(0x02); }
+static void smb2() { smb(0x04); }
+static void smb3() { smb(0x08); }
+static void smb4() { smb(0x10); }
+static void smb5() { smb(0x20); }
+static void smb6() { smb(0x40); }
+static void smb7() { smb(0x80); }
 
-static void rmb0() { if (warn_rockwell) rockwell_warning("RMB0"); putvalue(getvalue(0) & ~0x01, 0); }
-static void rmb1() { if (warn_rockwell) rockwell_warning("RMB1"); putvalue(getvalue(0) & ~0x02, 0); }
-static void rmb2() { if (warn_rockwell) rockwell_warning("RMB2"); putvalue(getvalue(0) & ~0x04, 0); }
-static void rmb3() { if (warn_rockwell) rockwell_warning("RMB3"); putvalue(getvalue(0) & ~0x08, 0); }
-static void rmb4() { if (warn_rockwell) rockwell_warning("RMB4"); putvalue(getvalue(0) & ~0x10, 0); }
-static void rmb5() { if (warn_rockwell) rockwell_warning("RMB5"); putvalue(getvalue(0) & ~0x20, 0); }
-static void rmb6() { if (warn_rockwell) rockwell_warning("RMB6"); putvalue(getvalue(0) & ~0x40, 0); }
-static void rmb7() { if (warn_rockwell) rockwell_warning("RMB7"); putvalue(getvalue(0) & ~0x80, 0); }
+static void rmb(uint8_t bitmask) {
+    if (warn_rockwell) rockwell_warning("RMB");
+    uint8_t value = getvalue(0);
+    clockticks6502++;
+    putvalue(value & ~bitmask, 0);
+}
+
+static void rmb0() { rmb(0x01); }
+static void rmb1() { rmb(0x02); }
+static void rmb2() { rmb(0x04); }
+static void rmb3() { rmb(0x08); }
+static void rmb4() { rmb(0x10); }
+static void rmb5() { rmb(0x20); }
+static void rmb6() { rmb(0x40); }
+static void rmb7() { rmb(0x80); }

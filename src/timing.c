@@ -12,7 +12,7 @@
 uint32_t frames;
 uint32_t sdlTicks_base;
 uint32_t last_perf_update;
-uint32_t clockticks6502_old;
+uint64_t clockticks6502_old;
 int64_t cpu_ticks;
 int64_t last_perf_cpu_ticks;
 char window_title[255];

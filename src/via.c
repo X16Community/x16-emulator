@@ -15,12 +15,17 @@
 #include "joystick.h"
 
 typedef struct {
-	unsigned timer_count[2];
-	unsigned pb6_pulse_counts;
+	uint16_t timer_count[2];
 	uint8_t registers[15];
-	bool timer1_m1;
 	bool timer_running[2];
-	bool pb7_output;
+	bool timer_loaded[2];
+	bool irq_changed; // true iff the irq status changed on this cycle
+	// if irq_changed is true, observable irq status is the opposite of what it reads. I.e. if it's
+	// active in registers, it's still inactive one more cycle, and vice versa. This simulates the
+	// 1-cycle lag between pulling/releasing IRQB and the cpu detecting the level change. It's much
+	// simpler to implement this here, than to have the CPU try to determine whether it can see an IRQ
+	// change, especially given that different peripherals on the bus can pull the line at different
+	// points in a cycle, and may or may not incur a delay
 } via_t;
 
 static via_t via[2];
@@ -36,8 +41,13 @@ via_init(via_t *via)
 	for (int i = 11; i < 15; i++) via->registers[i] = 0;
 	via->timer_running[0] = false;
 	via->timer_running[1] = false;
-	via->timer1_m1 = false;
-	via->pb7_output = true;
+	via->timer_loaded[0] = false;
+	via->timer_loaded[1] = false;
+	via->irq_changed = false;
+}
+
+static bool via_irq(via_t *via) {
+	return (via->registers[13] & via->registers[14]) != 0;
 }
 
 static void
@@ -63,41 +73,56 @@ via_read(via_t *via, uint8_t reg, bool debug)
 {
 	uint8_t ifr;
 	bool    irq;
+	uint8_t value;
+	bool started_with_irq = via_irq(via);
 	switch (reg) {
 		case 0: // IRB
 			if (!debug) via_clear_prb_irqs(via);
-			return via->registers[0];
+			value = via->registers[0];
+			break;
 		case 1: // IRA
 		case 15:
 			if (!debug) via_clear_pra_irqs(via);
-			return via->registers[1];
+			value = via->registers[1];
+			break;
 		case 4: // T1L
 			if (!debug) via->registers[13] &= ~0x40;
-			return (uint8_t)(via->timer_count[0] & 0xff);
+			value = (uint8_t)(via->timer_count[0] & 0xff);
+			break;
 		case 5: // T1H
-			return (uint8_t)(via->timer_count[0] >> 8);
+			value = (uint8_t)(via->timer_count[0] >> 8);
+			break;
 		case 8: // T2L
 			if (!debug) via->registers[13] &= ~0x20;
-			return (uint8_t)(via->timer_count[1] & 0xff);
+			value = (uint8_t)(via->timer_count[1] & 0xff);
+			break;
 		case 9: // T2H
-			return (uint8_t)(via->timer_count[1] >> 8);
+			value = (uint8_t)(via->timer_count[1] >> 8);
+			break;
 		case 10: // SR
 			if (!debug) via->registers[13] &= ~0x04;
-			return via->registers[10];
+			value = via->registers[10];
+			break;
 		case 13: // IFR
 			ifr = via->registers[13];
 			irq = (ifr & via->registers[14]) != 0;
-			return ((uint8_t)irq << 7) | ifr;
+			value = ((uint8_t)irq << 7) | ifr;
+			break;
 		case 14: // IER
-			return via->registers[14] | 0x80;
+			value = via->registers[14] | 0x80;
+			break;
 		default:
-			return via->registers[reg];
+			value = via->registers[reg];
+			break;
 	}
+	via->irq_changed = started_with_irq != via_irq(via);
+	return value;
 }
 
 static void
 via_write(via_t *via, uint8_t reg, uint8_t value)
 {
+	bool started_with_irq = via_irq(via);
 	switch (reg) {
 		case 0: // ORB
 			via_clear_prb_irqs(via);
@@ -116,14 +141,17 @@ via_write(via_t *via, uint8_t reg, uint8_t value)
 			via->registers[13] &= ~0x40;
 			via->registers[7] = value;
 			if (reg == 5) {
-				via->timer_count[0] = ((unsigned)value << 8) | via->registers[6];
+				// the counter load will be redone in the next via_step, but do
+				// it here so it's properly observable in the debugger
+				via->timer_count[0] = (uint16_t)via->registers[6] | ((uint16_t)value << 8);
+				via->timer_loaded[0] = true;
 				via->timer_running[0] = true;
-				via->pb7_output = false;
 			}
 			break;
 		case 9: // T2H
 			via->registers[13] &= ~0x20;
-			via->timer_count[1] = ((unsigned)value << 8) | via->registers[8];
+			via->timer_count[1] = (uint16_t)via->registers[8] | ((uint16_t)value << 8);
+			via->timer_loaded[1] = true;
 			via->timer_running[1] = true;
 			break;
 		case 10: // SR
@@ -143,69 +171,97 @@ via_write(via_t *via, uint8_t reg, uint8_t value)
 		default:
 			via->registers[reg] = value;
 	}
+	via->irq_changed = started_with_irq != via_irq(via);
 }
 
 static void
-via_step(via_t *via, unsigned clocks)
+via_step(via_t *via, uint32_t clocks)
 {
+	if (clocks == 0) return;
+	bool started_with_irq = via_irq(via);
+
 	// TODO there's currently no timestamp mechanism to mark exact transition
 	// times, since there's currently no peripherals that require those
 	uint8_t acr = via->registers[11];
 	uint8_t ifr = via->registers[13];
 	// handle timers
-	unsigned cnt;
-	uint32_t tclk, tclk_s, reload;
+
+	// cnt (and reload, below) is really 16-bits, but we're doing 32-bit math and comparisons with
+	// clocks/tclk. only the low 16-bits will be stored, and 16-bit rollover is the normal timer
+	// behavior
+	uint32_t cnt, tclk;
+
 	// counter always update even if it's not "running"
 	cnt = via->timer_count[0];
 	tclk = clocks;
+	uint32_t irq_tick = 0; // based on decreasing tclk, larger means happened earlier
 	while (tclk > 0) {
-		if (via->timer1_m1) {
-			reload = (((uint32_t)via->registers[7] << 8) | via->registers[6]);
-			tclk_s = reload + 1;
-			if (tclk < tclk_s) tclk_s = tclk;
-			cnt = reload - tclk_s + 1;
-			via->timer1_m1 = false;
-		} else if (cnt < tclk) {
-			if (via->timer_running[0]) {
-				ifr |= 0x40;
-				via->pb7_output ^= true;
-				if (!(acr & 0x40)) via->timer_running[0] = false;
+		bool irq = false;
+		if (via->timer_loaded[0]) {
+			// Timer 1 was just loaded manually, or needs to be automatically reloaded
+
+			uint32_t reload = (uint32_t)via->registers[6] | ((uint32_t)via->registers[7] << 8);
+			tclk--; // load takes a cycle (even when the last cycle was a manual load)
+
+			// enough ticks left to pass 0
+			if (via->timer_running[0] && tclk > reload) {
+				irq = true;
+				if (irq_tick < tclk - reload - 1)
+					irq_tick = tclk - reload - 1;
 			}
-			if (tclk - cnt == 1) {
-				// special, -1 state
-				cnt = 0xffff;
-				via->timer1_m1 = true;
-				tclk_s = 1;
-			} else {
-				reload = (((uint32_t)via->registers[7] << 8) | via->registers[6]);
-				tclk_s = cnt + reload + 2;
-				if (tclk < tclk_s) tclk_s = tclk;
-				cnt += reload - tclk_s + 2;
-			}
-		} else {
-			cnt -= tclk;
-			break;
+
+			// if the remaining number of ticks is at least one full wrap around, we can fast forward.
+			// reload + 2 cycles is enough to count down to 0, then 0xffff, then another reload
+			tclk %= reload + 2;
+
+			// if tclk <= reload we won't roll over to 0xffff, so clear the timer loaded
+			// flag. Otherwise, leave it set because the next cycle will be the next reload.
+			if (tclk <= reload) via->timer_loaded[0] = false;
+			cnt = reload - tclk;
+			tclk = 0;
 		}
-		tclk -= tclk_s;
+		else if (cnt < tclk) {
+			irq = true;
+			tclk -= cnt + 1; // consume enough cycles to roll over to 0xffff
+			if (via->timer_running[0] && irq_tick < tclk) irq_tick = tclk;
+			cnt = 0xffff; // 0xffff is observable for one cycle before reload
+			via->timer_loaded[0] = true; // mark for reload next cycle
+			// NB Timer 1 always reloads from the latch, even in one-shot
+			// mode. one-shot vs continuous only changes the interrupt frequency
+		}
+		else {
+			// this step does not pass 0
+			cnt -= tclk;
+			tclk = 0;
+		}
+		if (via->timer_running[0] && irq) {
+			ifr |= 0x40; // set timer 1 interrupt flag
+			via->timer_running[0] = acr & 0x40; // still running if bit 6 is high (continuous mode)
+		}
 	}
-	via->timer_count[0] = (unsigned)cnt;
+	via->timer_count[0] = (uint16_t)cnt;
 
 	cnt = via->timer_count[1];
-	tclk = (acr & 0x20) ? via->pb6_pulse_counts : clocks;
-	via->pb6_pulse_counts = 0;
-	if (cnt < tclk) {
-		if (via->timer_running[1]) {
-			ifr |= 0x20;
-			via->timer_running[1] = false;
-		}
-		via->timer_count[1] = 0x10000 + cnt - tclk;
-	} else {
-		via->timer_count[1] -= tclk;
+	// ignore pb6 pulse mode
+	tclk = clocks;
+	if (via->timer_loaded[1]) {
+		// Timer 2 was just manually loaded
+		via->timer_loaded[1] = false;
+		tclk--; // loaded value persists one cycle
 	}
+	if (via->timer_running[1] && cnt < tclk) {
+		ifr |= 0x20; // set timer 2 interrupt flag
+		via->timer_running[1] = false; // timer 2 is one shot only
+		if (irq_tick < tclk - cnt - 1) irq_tick = tclk - cnt - 1;
+	}
+	// Timer 2 always continues past 0xffff
+	cnt -= tclk;
+	via->timer_count[1] = (uint16_t)cnt;
 
 	// TODO Cxx pin and shift register handling
-	
 	via->registers[13] = ifr;
+	// if the earliest irq change was on the last tick, then set irq_changed, otherwise clear it
+	via->irq_changed = started_with_irq != via_irq(via) && irq_tick == 0;
 }
 
 //
@@ -321,7 +377,9 @@ via1_step(unsigned clocks)
 bool
 via1_irq()
 {
-	return (via[0].registers[13] & via[0].registers[14]) != 0;
+	// Delay observable irq value by 1 cycle. I.e. if it changed this cycle, the status is the
+	// opposite of the flags.
+	return via[0].irq_changed != via_irq(&via[0]);
 }
 
 //
@@ -358,5 +416,7 @@ via2_step(unsigned clocks)
 bool
 via2_irq()
 {
-	return (via[1].registers[13] & via[1].registers[14]) != 0;
+	// Delay observable irq value by 1 cycle. I.e. if it changed this cycle, the status is the
+	// opposite of the flags.
+	return via[1].irq_changed != via_irq(&via[1]);
 }

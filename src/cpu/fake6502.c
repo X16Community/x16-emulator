@@ -76,10 +76,10 @@
  *****************************************************
  * Useful variables in this emulator:                *
  *                                                   *
- * uint32_t clockticks6502                           *
+ * uint64_t clockticks6502                           *
  *   - A running total of the emulated cycle count.  *
  *                                                   *
- * uint32_t instructions                             *
+ * uint64_t instructions                             *
  *   - A running total of the total emulated         *
  *     instruction count. This is not related to     *
  *     clock cycle timing.                           *
@@ -97,8 +97,8 @@
 struct regs regs;
 
 //helper variables
-uint32_t instructions = 0; //keep track of total instructions executed
-uint32_t clockticks6502 = 0, clockgoal6502 = 0;
+uint64_t instructions = 0; //keep track of total instructions executed
+uint64_t clockticks6502 = 0, clockgoal6502 = 0;
 uint16_t opcode_addr, oldpc, reladdr, value;
 uint32_t ea;
 uint32_t result;
@@ -106,12 +106,7 @@ uint8_t opcode, oldstatus;
 
 bool warn_rockwell = true;
 
-uint8_t penaltyop, penaltyaddr;
-uint8_t penaltym = 0;
-uint8_t penaltye = 0;
-uint8_t penaltyn = 0;
-uint8_t penaltyx = 0;
-uint8_t penaltyd = 0;
+uint8_t penaltyaddr;
 uint8_t waiting = 0;
 
 //externally supplied functions
@@ -133,6 +128,8 @@ static const uint32_t ticktable_c816[256];
 static void (**addrtable)();
 static void (**optable)();
 static const uint32_t *ticktable;
+
+bool is_RMW(uint8_t opcode);
 
 #include "support.h"
 #include "modes.h"
@@ -171,13 +168,26 @@ static uint16_t getvalue(bool use16Bit) {
     if (addrtable[opcode] == acc) {
         return use16Bit ? regs.c : (uint16_t)regs.a;
     } else if (use16Bit) {
-        return ((uint16_t)read6502(ea, bank_byte(ea)) | ((uint16_t)read6502(ea+1, wrappedBankByte(ea)) << 8));
+        return ((uint16_t)tick_read6502(ea, bank_byte(ea)) | ((uint16_t)tick_read6502(ea+1, wrappedBankByte(ea)) << 8));
     }
-    return read6502(ea, bank_byte(ea));
+    return tick_read6502(ea, bank_byte(ea));
 }
 
 __attribute__((unused)) static uint16_t getvalue16() {
-    return((uint16_t)read6502(ea, bank_byte(ea)) | ((uint16_t)read6502(ea+1, wrappedBankByte(ea)) << 8));
+    return((uint16_t)tick_read6502(ea, bank_byte(ea)) | ((uint16_t)tick_read6502(ea+1, wrappedBankByte(ea)) << 8));
+}
+
+static void putvalue(uint16_t saveval, bool use16Bit);
+
+#include "instructions.h"
+#include "65c02.h"
+#include "tables.h"
+
+bool is_RMW(uint8_t opcode) {
+    return (optable[opcode] == asl || optable[opcode] == dec ||
+            optable[opcode] == inc || optable[opcode] == lsr ||
+            optable[opcode] == rol || optable[opcode] == ror ||
+            optable[opcode] == trb || optable[opcode] == tsb);
 }
 
 static void putvalue(uint16_t saveval, bool use16Bit) {
@@ -188,33 +198,70 @@ static void putvalue(uint16_t saveval, bool use16Bit) {
             regs.a = (uint8_t)(saveval & 0x00FF);
         }
     } else if (use16Bit) {
-        write6502(ea, bank_byte(ea), (saveval & 0x00FF));
-        write6502(ea + 1, wrappedBankByte(ea), saveval >> 8);
+        if (is_RMW(opcode)) {
+            // 16-bit RMW instructions write the HIGH byte first
+            tick_write6502(ea + 1, wrappedBankByte(ea), saveval >> 8);
+            tick_write6502(ea, bank_byte(ea), (saveval & 0x00FF));
+        } else {
+            tick_write6502(ea, bank_byte(ea), (saveval & 0x00FF));
+            tick_write6502(ea + 1, wrappedBankByte(ea), saveval >> 8);
+        }
     } else {
-        write6502(ea, bank_byte(ea), (saveval & 0x00FF));
+        tick_write6502(ea, bank_byte(ea), (saveval & 0x00FF));
     }
 }
 
-#include "instructions.h"
-#include "65c02.h"
-#include "tables.h"
+static void hardware_interrupt(enum InterruptType vector) {
+    clockticks6502 += 2; // 2 IO cycles before handling begins
+    interrupt6502(vector);
+    waiting = 0;
+}
 
 void nmi6502() {
-    interrupt6502(INT_NMI);
-    waiting = 0;
+    hardware_interrupt(INT_NMI);
 }
 
 void irq6502() {
-    if (!(regs.status & FLAG_INTERRUPT)) {
-        interrupt6502(INT_IRQ);
+    bool irq_enabled = !(regs.status & FLAG_INTERRUPT);
+    if (waiting) {
+        clockticks6502++;
+        waiting = 0;
     }
-    waiting = 0;
+    if (irq_enabled ^ regs.irq_bit_delay) {
+        hardware_interrupt(INT_IRQ);
+    }
 }
 
 uint8_t callexternal = 0;
 void (*loopexternal)();
 
+static void real_step6502() {
+    uint8_t start_P = regs.status;
+    regs.irq_bit_delay = false;
+    opcode = tick_read6502(regs.pc++, regs.k);
+
+    if (regs.e) {
+        regs.status |= FLAG_INDEX_WIDTH | FLAG_MEMORY_WIDTH;
+    }
+
+    penaltyaddr = 0;
+
+    (*addrtable[opcode])();
+    (*optable[opcode])();
+
+    instructions++;
+
+    // If the irq status bit changed, but not by rti (0x40), brk (0x00) or cop (0x02), then wait one
+    // more cycle before that new status is effective (i.e. irq6502 has no effect until one more
+    // instruction runs)
+    regs.irq_bit_delay = ((regs.status ^ start_P) & FLAG_INTERRUPT) && (opcode != 0x40 && opcode != 0x00 && opcode != 0x02);
+
+    if (callexternal) (*loopexternal)();
+}
+
 void exec6502(uint32_t tickcount) {
+    // I'm not sure this is correct. In principle an interrupt could
+    // occur before tickcount passes.
 	if (waiting) {
 		clockticks6502 += tickcount;
 		clockgoal6502 = clockticks6502;
@@ -226,32 +273,11 @@ void exec6502(uint32_t tickcount) {
     clockgoal6502 += tickcount;
 
     while (clockticks6502 < clockgoal6502) {
-        opcode = read6502(regs.pc++, regs.k);
-
-        if (regs.e) {
-            regs.status |= FLAG_INDEX_WIDTH | FLAG_MEMORY_WIDTH;
+        real_step6502();
+        if (waiting) {
+            clockticks6502 = clockgoal6502;
+            break;
         }
-
-        penaltyop = 0;
-        penaltyaddr = 0;
-        penaltym = 0;
-        penaltye = 0;
-        penaltyn = 0;
-        penaltyx = 0;
-
-        (*addrtable[opcode])();
-        (*optable[opcode])();
-        clockticks6502 += ticktable[opcode];
-
-        if (!regs.e && penaltyop && penaltyaddr) clockticks6502++;
-        if (memory_16bit()) clockticks6502 += penaltym;
-        if (index_16bit()) clockticks6502 += penaltyx;
-        if (penaltyn && !regs.e) clockticks6502++;
-        if (penaltye && regs.e) clockticks6502++;
-
-        instructions++;
-
-        if (callexternal) (*loopexternal)();
     }
 }
 
@@ -264,34 +290,10 @@ void step6502() {
 
     opcode_addr = regs.pc;
 
-    opcode = read6502(regs.pc++, regs.k);
+    real_step6502();
 
-    if (regs.e) {
-        regs.status |= FLAG_INDEX_WIDTH | FLAG_MEMORY_WIDTH;
-    }
-
-    penaltyop = 0;
-    penaltyaddr = 0;
-    penaltym = 0;
-    penaltye = 0;
-    penaltyn = 0;
-    penaltyx = 0;
-
-    (*addrtable[opcode])();
-    (*optable[opcode])();
-    clockticks6502 += ticktable[opcode];
-
-    if (penaltyop && penaltyaddr) clockticks6502++;
-    if (memory_16bit()) clockticks6502 += penaltym;
-    if (index_16bit()) clockticks6502 += penaltyx;
-    if (penaltyn && !regs.e) clockticks6502++;
-    if (penaltye && regs.e) clockticks6502++;
-    if (penaltyd) clockticks6502 ++;
     clockgoal6502 = clockticks6502;
 
-    instructions++;
-
-    if (callexternal) (*loopexternal)();
 }
 
 void hookexternal(void *funcptr) {

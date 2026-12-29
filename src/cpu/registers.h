@@ -38,6 +38,7 @@ struct regs
     uint8_t e;
 
     bool is65c816;
+    bool irq_bit_delay;
 };
 
 void increment_wrap_at_page_boundary(uint16_t *value);
