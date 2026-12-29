@@ -744,6 +744,10 @@ static void validate_test_group(struct test_group *group) {
             if (group->opcode_filter && !group->opcode_filter(opcode, group->is65c816)) {
                 optest->valid = false;
             }
+            else if ((flags & PF_BCD) && optable[opcode] != adc && optable[opcode] != sbc) {
+                // disregard tests other than adc/sbc that had the BCD flag set
+                optest->valid = false;
+            }
             else if (memcmp(&group->attrs, &optest->attrs, sizeof(group->attrs)) && optable[opcode] != xce) {
                 $OUTPUT = stderr;
                 logln("instruction test's attributes do not match its group's");
@@ -941,7 +945,11 @@ static struct grouped_results *merge_groups(struct grouped_results *lhs, struct 
         if (has_same_cycle_layout(l->ticks, l->cycles, r->ticks, r->cycles, MATCH_FOLD_RW)) {
             l->num_opcodes = merge_opcodes(&l->opcodes, l->num_opcodes, r->opcodes, r->num_opcodes);
             merge_result_ticks(l->ticks, r->ticks, l->cycles);
+            // BCD was a bad candidate for a general-purpose PENALTYFLAG. Only include it if both
+            // sides of the merge ran it (effectively, both sides only ran adc/sbc).
+            bool one_has_bcd = (l->all_penalties ^ r->all_penalties) & PF_BCD;
             l->all_penalties |= r->all_penalties;
+            if (one_has_bcd) l->all_penalties &= ~PF_BCD;
 
             struct grouped_results *lnext = l->next;
 
